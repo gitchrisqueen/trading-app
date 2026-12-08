@@ -56,8 +56,8 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table's dates and early-close times are checked against the research-window data
-   ([research/cme-calendar-check.md](research/cme-calendar-check.md)); an entry outside that window is
+   The table's dates and early-close times were checked against the research-window data (method in
+   [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento licence); an entry outside that window is
    `verified: false`, and each setup record says so in `calendarVerified`.
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
@@ -83,7 +83,9 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
 ## Tick grid (issue #495)
 
 The engine rounds every price it computes with the tick of the instrument it trades, which on a futures run is the
-root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`). The engine reads it through the connector's
+root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`; source: CME's contract specifications: <https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html>,
+<https://www.cmegroup.com/markets/equities/nasdaq/nasdaq-100.contractSpecs.html> and
+<https://www.cmegroup.com/markets/metals/precious/gold.contractSpecs.html>). The engine reads it through the connector's
 instrument spec (`TradingLogic.getTickSize`), the same spec the broker checks orders against, so the two cannot
 differ. A limit entry is the zone's line, a bar price of the adjusted series; that series is raw plus a whole number
 of ticks, so the entry is on the grid whenever the raw bars are. Stops, targets, partial targets and trailing stops
@@ -115,7 +117,7 @@ asked for was on the grid. The test that a 0.25 grid on GC is caught is in
 ## Money
 
 The contracts are linear and settle in USD. The broker's unit is one dollar per point: one contract is `pointValue`
-units (ES 50, NQ 20, GC 100), so `amount` in the ledger is contracts times the point value, P&L is `amount` times the
+units (ES 50, NQ 20, GC 100; source: CME's contract specifications, the pages cited under "Tick grid"), so `amount` in the ledger is contracts times the point value, P&L is `amount` times the
 price change in USD, and the size step is one contract (sizing rounds down to whole contracts, T28a rule 6.4). The
 engine sizes from the per-contract fee shown as a share of the notional at the last raw close, which is the fee to
 within the stop's distance over the price. There is no funding. The account is marked at the held contract's raw
@@ -352,7 +354,7 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 `src/backtest/futuresdaily.js`.
 
 - A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
-  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday
+  run's window. The bars say which days had a session, so a closed day has no point, while an abbreviated holiday
   session and a short session each have one
   (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
   daily returns that feed the weekly series) uses the same points and sqrt(252).
@@ -362,9 +364,10 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
   (under one session) is in no return of that window, which is what section 6 means by "the equity reset at a window
   edge makes no return".
 - A flat fold has no bars. Its zero returns sit on the weekdays that the calendar table of `cmecalendar.js` does not
-  list as closed on every root. Most holidays are abbreviated sessions with bars (#435), so they are points here too, as
-  in a trading fold; only New Year's Day, Christmas Day and most Good Fridays are not. The table's dates are checked
-  against the research-window data ([research/cme-calendar-check.md](research/cme-calendar-check.md)).
+  list as closed on every root. A holiday whose `open` field lists a root is an abbreviated session with bars (#435),
+  so it is a point here too, as in a trading fold. The table's dates were checked against the research-window data
+  (method in [research/cme-calendar-check.md](research/cme-calendar-check.md); results kept privately, Databento
+  licence).
 - `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
   of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
 

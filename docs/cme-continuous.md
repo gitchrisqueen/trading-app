@@ -52,8 +52,8 @@ new contract. `continuousSeries({..., settlements, root})` applies it (`src/back
 - **Fallback.** When either contract has no final settlement (stat_flags bit 0) for that trade date, the roll keeps the
   minute rule above. Every fallback is counted: `series.rollReference` holds the rule, the root, the assumed
   publication time, the number of rolls, how many used the spread and how many fell back (with their dates and the
-  contract that lacked a settlement), and the run manifest copies it to `futures.roll_reference`. One fallback is known
-  in the research window, a GC roll.
+  contract that lacked a settlement), and the run manifest copies it to `futures.roll_reference`. The fallback count of
+  the research window is kept privately (Databento licence).
 - **What else changes.** Only the gap, so only the offset and the adjusted prices after the roll. The applied roll
   keeps its reference minute and both reference closes, and also records `minuteGap` and `gapSource: 'given'`. Fills
   at a roll are unchanged: the run fills at the next open (`rollOpens`), and `rollFills` prices on the reference closes.
@@ -64,7 +64,8 @@ new contract. `continuousSeries({..., settlements, root})` applies it (`src/back
 - **Publication time: an assumption.** The converted `settlements.csv` has no publication time, and the dataset does
   not change, so a settlement is taken as published at a fixed US Central time on its trade date: **GC 12:35 CT, ES and
   NQ 15:30 CT** (`PUBLISHED_AT_CT`, daylight-saving aware). The value used is the dataset's final-flag settlement; the
-  assumption is that it equals the price published at that time. The evidence is in
+  assumption is that it equals the price published at that time. The check behind it (results kept privately,
+  Databento licence) is described in
   [research/cme-calendar-check.md](research/cme-calendar-check.md), "Roll reference: the settlement rule". It cannot be
   checked on holdout rolls before they are read; [futures-holdout.md](futures-holdout.md) plans that check after the
   read.
@@ -82,9 +83,11 @@ new contract. `continuousSeries({..., settlements, root})` applies it (`src/back
 `unitOfMeasure`, `currency`) and returns `{symbol, tickSize, tickValue}` for `cmecontracts.js`, with
 `tickValue = tickSize * pointValue`. `pointValue` is Databento's `unit_of_measure_qty`, which means dollars per point
 only for the unit that goes with the product, so the row refuses unless `unitOfMeasure` is `IPNT` (ES, NQ) or `TRYOZ`
-(GC) and the currency is USD. The codes were read from the real `definitions.csv` (issue #435,
-[research/cme-calendar-check.md](research/cme-calendar-check.md)): ES and NQ rows say `IPNT`, GC rows say `TRYOZ`, not
-the `OZT` first assumed, which would have refused every gold row. A different code refuses until someone changes
+(GC) and the currency is USD. The codes are the ones Databento's public worked example for its definition schema
+shows (`ESU6 IPNT`, `GCZ6 TRYOZ`,
+<https://databento.com/docs/examples/instrument-definitions/contract-notional>); issue #435 checked them against the
+definition rows (method in [research/cme-calendar-check.md](research/cme-calendar-check.md), result kept privately,
+Databento licence). The `OZT` first assumed would have refused a gold row. A different code refuses until someone changes
 `UNIT_OF_MEASURE` on evidence. The result then passes `assertFacts`, so a tick or point value that disagrees with the
 specification refuses too.
 
