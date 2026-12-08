@@ -258,7 +258,7 @@ describe('a roll with a position', () => {
         expect(c.broker._orders.get('SIM-1').price).toBe(992.5);
     });
 
-    test('a gap that is under half a tick cuts to no shift at all: the resting orders stay where they are', async () => {
+    test('a gap under half a tick cuts to no shift: the resting orders stay where they are', async () => {
         const c = connector(series({newLevel: 1001, ref: 1001}));
         for (let i = 0; i < ROLL_BAR; i++) await step(c, i);
         await c.placeOrder(I, 'buy_limit', 100, 980, 'a|entry');
