@@ -173,6 +173,12 @@ describe('the trade-date daily bar', () => {
 
     test('the cme venue gives the connector that rule for 1D', () => {
         expect(HistoricalDataConnector.VENUES.cme.bucketFns[1440]).toBe(sessionBucket);
+        const c = new FuturesConnector({instrument: I, instrumentSpec: runSpec('ES'), timeframes: ['1D', 15],
+            replayFrom: T0, series: series(), venue: HistoricalDataConnector.VENUES.cme,
+            broker: {deposits: {USD: 1000000}, feePerSideUsd: 2.30, root: 'ES'}});
+        // The daily bar holding 18:00 CT closes at 16:00 CT the next day, the session's close; 15 minutes stay UTC
+        expect(c._aggregator.closeTime(1440, T0)).toBe(sessionBounds('2024-01-10').closeMs);
+        expect(c._aggregator.closeTime(15, T0)).toBe(T0 + 15 * MIN);
     });
 });
 
