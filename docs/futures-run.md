@@ -156,7 +156,8 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 `src/backtest/futuresdaily.js`.
 
 - A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
-  run's window. The data says which days had a session, so a holiday has no point and a short session still has one
+  run's window. The data says which days had a session, so a closed day has no point, while an abbreviated holiday session and a
+  short session each have one
   (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
   daily returns that feed the weekly series) uses the same points and sqrt(252).
 - A window edge that is not a trade-date close adds no point: the window's last return ends at its last close, named
@@ -165,8 +166,9 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
   (under one session) is in no return of that window, which is what section 6 means by "the equity reset at a window
   edge makes no return".
 - A flat fold has no bars. Its zero returns sit on the weekdays that the calendar table of `cmecalendar.js` does not
-  list as a holiday. The table is rule-derived and unverified (#435, #456), and a flat fold in one cell and a trading fold in
-  another can disagree about a holiday; the combined account takes the union of the cells' dates.
+  list as closed on every root. Most holidays are abbreviated sessions with bars (#435), so they are points here too, as
+  in a trading fold; only New Year's Day, Christmas Day and most Good Fridays are not. The table's dates are checked
+  against the research-window data ([research/cme-calendar-check.md](research/cme-calendar-check.md)).
 - `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
   of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
 

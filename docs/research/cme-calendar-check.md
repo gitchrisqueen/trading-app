@@ -18,7 +18,8 @@ They were rule-derived and `verified: false`, because CME's pages answered HTTP 
   computed or printed, and none is in this repo. The script's output is dates, clock times, names and counts.
 - Window: trade dates 2018-12-03 to 2025-11-28 (the last whole trade date before the boundary).
 
-Rerun, from a checkout with the converted dataset under `data/`:
+Rerun, from a checkout with the converted dataset under `data/` (built by [cme-futures-data.md](../cme-futures-data.md);
+the data is not in the repo):
 
 ```bash
 node scripts/data/check-cme-calendar.js --data data/cme
@@ -26,7 +27,8 @@ node scripts/data/check-cme-calendar.js --data data/cme
 
 The script prints per root: trade dates expected and found, the five mismatch lists, the abbreviated and short
 sessions with the clock time of the last bar's end (US Central), and the specification check. A clean run has every
-mismatch list empty. Unit tests use invented fixtures: `__tests__/backtest.cmecalendarcheck.unit.test.js`.
+mismatch list empty. A session counts as short when its last bar ends more than 30 minutes before the 16:00 CT
+close (`toleranceMinutes`), so a halt less than 30 minutes early would not show. Unit tests use invented fixtures: `__tests__/backtest.cmecalendarcheck.unit.test.js`.
 
 ## Result before the correction (table and units as merged before this change)
 
@@ -74,7 +76,9 @@ size 0.25, point value 20, unit `IPNT`, USD; GC tick size 0.1, point value 100, 
 ## Public sources
 
 The data is CME's own feed redistributed by Databento, so it is the primary evidence for session behaviour. Public
-pages that agree:
+pages that agree. The two CME notices were found through a web search on 2026-12-08 and their text was read as search
+excerpts only: a direct fetch of cmegroup.com timed out from the machine that ran this check, so open them before
+relying on them:
 
 - 2018-12-05: CME Special Executive Report S-8289 (equity products, abbreviated session closing 8:30 a.m. CT,
   reopening 5:00 p.m. CT for trade date 6 December), <https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html>.
@@ -86,6 +90,9 @@ pages that agree:
 - Broker notices for the day after Thanksgiving 2024 give 12:15 CT for equity index and 13:45 CT for metals in one
   source and 12:45 in another, so they cannot settle the GC time; the data gives both (12:45 to 2023, 13:45 from
   2024).
+
+The flat-fold daily points (`futuresdaily.js`) now count an abbreviated holiday as a trade date, as the bars do, and
+skip only days closed on every root; they used to skip every holiday of the table.
 
 Not found: a CME page or notice for the other holidays that could be read here (CME's calendar page did not answer),
 and any notice for the gold halt on 2020-06-30.

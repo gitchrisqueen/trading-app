@@ -31,6 +31,7 @@ const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/re
 const UNEXPLAINED_NOTE = 'the data shows a short session; no CME notice found, so the cause is unverified (to verify)';
 // Good Friday is a closed day, except when the US jobs report fell on it and CME equity ran an abbreviated session.
 const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
+// The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
 const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
 const NOTICE_SER_9499R = 'https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf';
 
