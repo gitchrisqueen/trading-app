@@ -107,6 +107,17 @@ describe('the runner\'s minute hook', () => {
     test('never calls it on any other connector', async () => {
         expect((await run(false)).calls).toEqual([]);
     });
+
+    test('stops the run when the handler failed, so a failed day never reads as a day with no gap trade', async () => {
+        const s = store(5);
+        const connector = new HistoricalDataConnector({instrument: 'BTC-PERPETUAL', timeframes: [1],
+            replayFrom: s.time[2], store: s});
+        connector.getGapSetup = () => null;
+        const results = [null, true, false];
+        await expect(runBacktest({connector, engineFactory: () => ({init: async () => {}, drain: async () => {},
+            onMinuteClose: async () => results.shift()})}))
+            .rejects.toThrow(/The opening-gap handler failed at 2024-01-10T00:05:00.000Z/);
+    });
 });
 
 describe('the first-hour column (rule 5.7, P15 record)', () => {

@@ -204,3 +204,83 @@ describe('the gap bracket', () => {
         expect(tl.getGapTradeOrder(zone('supply', 104, 108, 1), LTF, setup())).toBe(false);
     });
 });
+
+describe('the count of every setup offered, taken, refused and failed (issue #481)', () => {
+    const none = () => ({offered: 0, no_gap: 0, taken: 0, failed: 0, refused: {no_candidate: 0, no_trade_order: 0,
+        score_or_reward_risk: 0, not_queued: 0, market_entry: 0}});
+
+    /** Offered is every setup handed to the engine: the days with no gap, the taken, the refused and the failed. */
+    const accounted = (s) => s.no_gap + s.taken + s.failed + Object.values(s.refused).reduce((a, b) => a + b, 0);
+
+    function placing(tl, {score = 8, refusal = null, order = () => sellOrder(tl)} = {}) {
+        jest.spyOn(tl.tradeManager, 'placeBracketOrder').mockResolvedValue(true);
+        jest.spyOn(tl.tradeManager, 'marketEntryRefusal').mockReturnValue(refusal);
+        jest.spyOn(tl, 'getGapTradeOrder').mockImplementation(order);
+        jest.spyOn(tl, 'getBracketOrderOddsEnhancerScore').mockReturnValue(score);
+    }
+
+    test('a new engine has counted nothing, and a minute with no setup counts nothing', async () => {
+        const {tl} = engine();
+        expect(tl.gapStats).toEqual(none());
+        await tl.onMinuteClose(T + 60000);
+        expect(tl.gapStats).toEqual(none());
+    });
+
+    test('a day with no gap is offered and counted, and nothing is entered', async () => {
+        const {tl, connector} = engine();
+        connector.getGapSetup = () => setup({gapDirection: null});
+        expect(await tl.onMinuteClose(T)).toBeNull();
+        expect(tl.gapStats).toEqual(Object.assign(none(), {offered: 1, no_gap: 1}));
+    });
+
+    test('a setup taken is counted taken', async () => {
+        const {tl} = engine();
+        placing(tl);
+        expect(await tl.onMinuteClose(T)).toBe(true);
+        expect(tl.gapStats).toEqual(Object.assign(none(), {offered: 1, taken: 1}));
+    });
+
+    test('each way to refuse is counted under its own reason', async () => {
+        const reasons = [
+            ['no_candidate', () => engine({trend: 'UP'}), () => {}],
+            ['no_trade_order', () => engine(), (tl) => placing(tl, {order: () => false})],
+            ['score_or_reward_risk', () => engine(), (tl) => placing(tl, {score: 7})],
+            ['not_queued', () => engine(), (tl) => {
+                placing(tl);
+                jest.spyOn(tl, 'queueOrder').mockReturnValue(null);
+            }],
+            ['market_entry', () => engine(), (tl) => placing(tl, {refusal: 'price is too far from the plan'})],
+        ];
+        for (const [reason, make, arrange] of reasons) {
+            const {tl} = make();
+            arrange(tl);
+            expect(await tl.onMinuteClose(T)).toBe(true);
+            expect(tl.gapStats).toEqual(Object.assign(none(), {offered: 1, refused:
+                Object.assign(none().refused, {[reason]: 1})}));
+        }
+    });
+
+    test('a handler that fails is counted failed and the result says so, not "no trade"', async () => {
+        const {tl} = engine();
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        jest.spyOn(tl, 'enterGapSetup').mockRejectedValue(new Error('boom'));
+        try {
+            expect(await tl.onMinuteClose(T)).toBe(false);
+        } finally {
+            console.error.mockRestore();
+        }
+        expect(tl.gapStats).toEqual(Object.assign(none(), {offered: 1, failed: 1}));
+    });
+
+    test('offered equals the no-gap days plus taken, refused and failed, over several days', async () => {
+        const {tl, connector} = engine();
+        placing(tl);
+        const days = [{gapDirection: null}, {}, {gapDirection: null}, {}];
+        let k = 0;
+        connector.getGapSetup = () => setup(days[k++]);
+        for (let i = 0; i < days.length; i++) await tl.onMinuteClose(T);
+        expect(tl.gapStats.offered).toBe(4);
+        expect(accounted(tl.gapStats)).toBe(4);
+        expect(tl.gapStats).toMatchObject({no_gap: 2, taken: 2});
+    });
+});
