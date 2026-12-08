@@ -112,3 +112,6 @@ aws_docker_config.json
 /gng-logs/
 /fsd-logs/
 /fsd-scores/
+
+# Claude Code worktrees (subagent and --worktree checkouts): local only, never tracked.
+.claude/worktrees/
