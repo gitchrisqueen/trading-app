@@ -52,6 +52,12 @@ describe('rollGapRows', () => {
         expect(c).toMatchObject({gapTicks: 1, minutesBeforeClose: 20, fromVolume: 0, toVolume: null});
     });
 
+    test('under the settlement rule (#555) the report keeps the reference minute\'s own gap', () => {
+        const settled = [Object.assign({}, ROLLS[0], {gap: 3, minuteGap: 2.5, gapSource: 'given'})];
+        expect(gap.rollGapRows({root: 'ES', rolls: settled, scheduleRolls: SCHEDULE, tickSize: 0.25, volumeAt,
+            closeMinuteCt: () => 960})[0].gapTicks).toBe(10);
+    });
+
     test('the last minute of an early-close session is its own close, not 16:00 CT', () => {
         const early = [roll(SCHEDULE[0], closeOf('2024-01-04', 735), 1)];
         const sched = [SCHEDULE[0]];

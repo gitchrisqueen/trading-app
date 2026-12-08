@@ -778,6 +778,12 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        "**/src/backtest/cmesettleref.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/cmerolls.js": {
             "statements": 99,
             "branches": 96,

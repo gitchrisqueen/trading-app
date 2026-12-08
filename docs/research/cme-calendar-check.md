@@ -303,7 +303,8 @@ node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
   `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`. Run on **2026-12-08**.
 - Read: the series a run sees (`loadSeries`, through `loadFuturesBars`, before 2025-12-01 00:00 UTC, no approval id)
   and `settlements.csv` through `loadFuturesSettlements` in `futuresguard.js`. That reader checks the file against the
-  top-level manifest, takes no approval id (any id refuses), and drops every row with a session date on or after
+  top-level manifest, took no approval id at the time (any id refused; since #555 an id follows the bar guard's rules,
+  see [futures-read-guard.md](../futures-read-guard.md)), and drops every row with a session date on or after
   2025-12-01 while it reads, so such a row never reaches the comparison. Only settlements with the final flag count.
 - Trade date: the trade date of the session the roll was decided in (the reference minute's session), which is
   `decisionDate` of the roll schedule. For a Monday roll it is the Friday before.
@@ -354,6 +355,77 @@ Per-roll values removed pending Databento's written permission (licence, #558); 
 GC: 35 rolls, tolerance 10 ticks, 33 pass, 1 fail, 1 with no settlement, max |difference| 40, median |difference| 1, NOT PASSED
 
 Per-roll values removed pending Databento's written permission (licence, #558); counts above.
+
+## Roll reference: the settlement rule (issue #555, freeze prerequisite)
+
+The counts of the section above were made under the minute rule and stay as its record. The coordinator then ruled
+(2026-12-08, pre-freeze) that each CME roll's gap is the final settlement spread of the decision trade date, old minus
+new, with the minute rule as a counted fallback when a leg has no final settlement (rule and code:
+[cme-continuous.md](../cme-continuous.md), "The roll reference"). This section holds its evidence, counts only.
+
+### Publication time (the assumption, and what supports it)
+
+`settlements.csv` has no publication time, so the rule assumes a fixed one per root: GC 12:35 CT, ES and NQ 15:30 CT on
+the trade date. Checked on 2026-12-08 against the raw Databento `statistics` files (their `ts_recv`), research window
+only (records received and dated before 2025-12-01), for every roll of the three series from the warm-up start
+2018-12-01 (91: ES 28, NQ 28, GC 35, the rolls of the section above). A roll fills at the next session's open,
+17:00 CT.
+
+| Root | Rolls | Rolls with both final settlements | Legs whose price was first published before the fill | Time of that first record (CT) | Rolls whose final-flag record came after the fill |
+|---|---|---|---|---|---|
+| ES | 28 | 28 | 56 of 56 | 15:00 to 15:22 | 0 |
+| NQ | 28 | 28 | 56 of 56 | 15:00 to 15:15 | 0 |
+| GC | 35 | 34 | 68 of 68 | 12:30 to 12:35 | 18 |
+
+- On every leg (180 of 180) an earlier, not-final record with the SAME price as the final settlement was published
+  before the fill, at the times above. Each fixed time is at or after the latest of those first records: GC 12:35 CT
+  (latest 12:35), ES and NQ 15:30 CT (latest 15:22 and 15:15).
+- The final flag itself comes later. Every ES and NQ roll is decided on a Friday, and its final-flag records came on
+  the Sunday morning, before the Sunday 17:00 CT open. For GC, on the 18 rolls decided Monday to Thursday (36 legs)
+  the final-flag record came 44 to 132 minutes after the 17:00 CT fill; the 16 rolls decided on a Friday had it before.
+  So the rule uses the final-flag value, on the evidence that the same value was public at the fixed time.
+- One GC roll (decided 2023-11-23, Thanksgiving) has no final settlement for either leg: it is the one fallback.
+- This cannot be checked for holdout rolls before they are read. [futures-holdout.md](../futures-holdout.md) plans the
+  same comparison after the read, as evidence only.
+
+### Re-runs on the settlement rule
+
+Run on **2026-12-08**, same dataset (top-level manifest sha256
+`0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`; the data did not change):
+
+```bash
+node scripts/data/check-cme-calendar.js --data data/cme --roll-settle
+```
+
+- **Calendar and specifications (#435) and roll anchors (#499):** every line of these sections is identical to the
+  same command run at the previous master commit. They read bar times and definitions only, which this rule does not
+  touch.
+- **`--roll-settle`:** the series' gap now equals the settlement spread on every roll that has one, so the difference
+  is 0 ticks on all of them. Since #555 the roll's gap is the settlement spread, so these 0-tick differences hold by
+  construction and show only that the wiring and the fallback count are right; the independent minute-against-spread
+  agreement is the #547 table above, made under the minute rule, and the count lines below. No tolerance was changed.
+
+| Root | Rolls | From the settlement spread | Fallbacks (minute rule) | Rolls with difference 0 | Rolls with any other difference |
+|---|---|---|---|---|---|
+| ES | 28 | 28 | 0 | 28 | 0 |
+| NQ | 28 | 28 | 0 | 28 | 0 |
+| GC | 35 | 34 | 1 | 34 | 0 |
+
+The report still shows GC as "not passed", because a roll with no settlement does not pass that check; it is the
+fallback counted above. The per-roll rows of this re-run are not published here (licence hold); only counts are.
+
+The same command also prints the independent check, which the rule does not make true by construction: on the rolls
+that took their gap from the settlement spread, how many reference-minute gaps are within the root's tolerance of it.
+
+| Root | Rolls with a settlement spread | Reference-minute gap within tolerance | Beyond tolerance | Tolerance (ticks) |
+|---|---|---|---|---|
+| ES | 28 | 28 | 0 | 4 |
+| NQ | 28 | 16 | 12 | 4 |
+| GC | 34 | 33 | 1 | 10 |
+
+These are the pass and fail counts of the #547 table above, as expected: the reference minute and the settlements did
+not change, only which of them sets the gap. Under the new rule the 12 NQ rolls and the 1 GC roll beyond tolerance no
+longer carry the minute gap into the series.
 
 ## For the freeze PR (calendar and specifications)
 
