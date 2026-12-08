@@ -315,6 +315,21 @@ describe('session closes of the expected days (issue #456)', () => {
         }
     });
 
+    test('every close source is a listed cmegroup.com document or the rule label; rule-labelled closes by year', () => {
+        // Counts of code entries (root closes), computed from the rule table only: no market data
+        const ruled = {};
+        for (let year = 2018; year <= 2027; year++) {
+            for (const e of calendar.expectedDays(year)) {
+                for (const src of Object.values(e.closeSources)) {
+                    if (/^rule \(CLOSE_RULES\)/.test(src)) ruled[year] = (ruled[year] || 0) + 1;
+                    else expect(src).toMatch(/^https:\/\/www\.cmegroup\.com\/.+\.(xls|pdf|html)$/);
+                }
+            }
+        }
+        expect(ruled).toEqual({2018: 17, 2019: 18, 2020: 9, 2021: 9, 2022: 9, 2023: 6, 2024: 29, 2025: 29, 2026: 27,
+            2027: 24});
+    });
+
     test('a closed holiday has no close, and every close is before the 16:00 CT regular close', () => {
         expect(find('2024-12-25').closes).toEqual({});
         expect(find('2024-03-29').closes).toEqual({}); // Good Friday, closed

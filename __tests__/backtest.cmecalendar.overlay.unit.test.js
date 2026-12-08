@@ -217,6 +217,17 @@ describe('the table with an overlay', () => {
         expect(codeOf(() => calendar.expectedDays(2018, mourning))).toBe('OVERLAY_CONFLICT');
         const christmas = load([entry({date: '2024-12-25'})]);
         expect(codeOf(() => calendar.expectedDays(2024, christmas))).toBe('OVERLAY_CONFLICT');
+        // The refusal names the entry by its index only, never its root, date or close
+        const second = load([entry(), entry({root: 'NQ', date: '2018-12-05', closeMinuteCt: 777})]);
+        let message = '';
+        try {
+            calendar.expectedDays(2018, second);
+        } catch (error) {
+            expect(error.code).toBe('OVERLAY_CONFLICT');
+            message = error.message;
+        }
+        expect(message).toMatch(/calendar-overlay\.json entry 1 /);
+        expect(message).not.toMatch(/NQ|2018-12-05|777/);
     });
 
     test('a table function takes only an overlay loadCalendarOverlay returned', () => {

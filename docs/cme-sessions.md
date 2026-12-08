@@ -40,9 +40,10 @@ they read no data. The read guard belongs to the data part (#423).
   and false for an overlay entry. CME's calendar page (https://www.cmegroup.com/trading-hours.html) still answers
   HTTP 403 and times out, so no date was read from it.
 - **Session closes come from CME documents (issue #571).** Each entry carries `closes`, the session close of each root
-  it applies to as a CT minute, and `closeSources`, where each close comes from. Every close in the code is one a
-  published CME Globex holiday schedule or Special Executive Report states. `CLOSE_RULES` in `cmecalendar.js` holds
-  the rules, and `CME_SCHEDULES` lists each document (URL, the date it prints, and the dates whose closes it states):
+  it applies to as a CT minute, and `closeSources`, where each close comes from. Every close in the code is the rule of
+  `CLOSE_RULES` in `cmecalendar.js`, the pattern the listed CME Globex holiday schedules and Special Executive Reports
+  state. `CLOSE_RULES` holds the rules, and `CME_SCHEDULES` lists each document (URL, the date it prints, and the dates
+  whose closes it states):
 
   | Day | ES and NQ (CT) | GC (CT) | CME documents |
   |---|---|---|---|
@@ -53,8 +54,10 @@ they read no data. The read guard belongs to the data part (#423).
   | Good Friday on a US jobs-report day (2021-04-02, 2023-04-07) | 08:15 | closed | Good Friday schedules 2021 and 2023 |
   | National day of mourning (2018-12-05, 2025-01-09) | 08:30 | not in the entry (ES and NQ only) | SER-8289 (2018-12-03), SER-9499R (2025-01-07) |
 
-  `closeSources[root]` is the URL of the document that states the close for that date. In a year whose schedule was
-  not read, the same rule applies and the source is the rule (`RULE_SOURCE`). cmegroup.com answered HTTP 403 to the
+  `closeSources[root]` is the URL of the document that states the close for that date. On any other date (a 2018 to 2023
+  holiday whose schedule was not read, and every unlisted date from 2024, including the years after the research window,
+  which stay `verified: false`), the same rule applies and the source is the rule label (`RULE_SOURCE`). A close neither
+  a listed document nor the rule gives is an entry of the private overlay (below). cmegroup.com answered HTTP 403 to the
   machine that checked these, so each document was read on 2026-12-08 from its Internet Archive copy; the URLs in the
   code are cmegroup.com's own. A secondary source (a broker notice) never keeps a close in the code.
 
@@ -97,12 +100,12 @@ with the records code (`saltedDigest`) and compares it with the line for `calend
 | `OVERLAY_HASH` | The salted digest of the dataset's copy differs from the one the hash file lists |
 | `OVERLAY_INVALID` | Not the schema above |
 | `OVERLAY_CONFLICT` | An entry replaces a close a CME document states for that date, or opens a root a holiday closes |
-
-Who loads it: the futures run (`loadSeries` in `futuresrun.js`, before any bar is read), the holdout command (before
+ Who loads it: the futures run (`loadSeries` in `futuresrun.js`, before any bar is read), the holdout command (before
 the read opens, so a refusal spends nothing), and `scripts/data/check-cme-calendar.js` (`--records-dir`). All take the
 dataset directory they already have; the holdout uses the frozen dataset's overlay, checked against the store the read
-is logged to (its `--records-dir`; inside the read, `loadSeries` takes that store from the open grant). The table functions take only a
-`loadCalendarOverlay` result. A direct call of `reconciledCalendar` on real data must pass `{overlay}`; without it a
+is logged to (its `--records-dir`; inside the read, `loadSeries` takes that store from the open grant). The table
+functions take only a `loadCalendarOverlay` result. A direct call of `reconciledCalendar` on real data must pass
+`{overlay}`; without it a
 short session only the overlay lists is refused as an unlisted short session.
 
 Tests: inside a Jest run only, `FUTURES_RECORDS_DIR` is ignored and the folder `FUTURES_OVERLAY_TEST_RECORDS` names

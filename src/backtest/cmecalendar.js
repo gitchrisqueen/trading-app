@@ -13,11 +13,14 @@
  * an abbreviated session (`open`), or a short session (an early close). CME's calendar page
  * (https://www.cmegroup.com/trading-hours.html) answered HTTP 403 and timed out on 2026-12-08, so entries outside the
  * window stay `verified: false`. Each entry also carries `closes`, the session close of each root it applies to, as a
- * CT minute of the day (issue #456). Every close in this file is one a published CME holiday schedule or Special
- * Executive Report states (CLOSE_RULES, CME_SCHEDULES; issue #571). A close no CME document states lives in a private
- * calendar overlay kept with the dataset, outside the repo, and checked against its salted digest in the records hash
- * file (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry runs to the regular 16:00 CT close.
- * `reconciledCalendar` is what setup detection takes: the table checked against the data's own trade dates.
+ * CT minute of the day (issue #456). Every close in this file is the rule of CLOSE_RULES, the pattern the CME holiday
+ * schedules and Special Executive Reports listed in CME_SCHEDULES state (issue #571). On a date a listed document
+ * covers, `closeSources` is that document's URL; on any other date (a 2018 to 2023 holiday whose schedule was not read,
+ * and every unlisted date from 2024) it is the rule label (RULE_SOURCE). A close neither a listed document nor the rule
+ * gives lives in a private calendar overlay kept with the dataset, outside the repo, and checked against its salted
+ * digest in the records hash file (`loadCalendarOverlay`, docs/cme-sessions.md). A trade date with no entry runs to the
+ * regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked against the data's own
+ * trade dates.
  */
 'use strict';
 
@@ -39,7 +42,8 @@ const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/re
 // Good Friday is a closed day, except the dates the US jobs report fell on it, which the table lists as abbreviated
 // equity sessions (issue #435 check; CME's 2021 and 2023 Good Friday schedules state the 08:15 CT close, below).
 const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
-// The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
+// The two CME notices below were read in full on 2026-12-08 through their Internet Archive copies, after cmegroup.com
+// answered HTTP 403 to a direct fetch (as for CME_SCHEDULES below).
 const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
 const NOTICE_SER_9499R = 'https://www.cmegroup.com/content/dam/cmegroup/notices/ser/2025/01/ser-9499r.pdf';
 
@@ -259,8 +263,8 @@ function julyThirdEarly(year) {
 const ct = (h, m = 0) => h * 60 + m;
 
 /**
- * The session closes of the expected days, as CT minutes, per rule. Each close is one a published CME Globex holiday
- * schedule or Special Executive Report states (CME_SCHEDULES below lists them with the dates each covers). Equity
+ * The session closes of the expected days, as CT minutes, per rule. Each rule is one the CME Globex holiday schedules
+ * and Special Executive Reports listed in CME_SCHEDULES below state, for the dates each covers. Equity
  * index is ES and NQ, metals is GC.
  *   - Holiday halt (Martin Luther King Jr., Presidents, Memorial, Juneteenth, Independence, Labor, Thanksgiving Day):
  *     equity 12:00 (2018 to 2023 schedules); metals 12:00 to 2021 (2018 to 2021 schedules), 13:30 from 2022 (2022 and
@@ -270,8 +274,9 @@ const ct = (h, m = 0) => h * 60 + m;
  *   - 3 July: equity 12:15; metals run the full session, so GC has no entry (2019 and 2023 schedules).
  *   - Good Friday on a US jobs-report day: equity 08:15 (2021 and 2023 schedules); metals closed.
  *   - National days of mourning: equity 08:30 (SER-8289 and SER-9499R).
- * A close in a year whose schedule is not listed applies the same rule (`closeSources` says so, RULE_SOURCE), and
- * the private overlay may replace it. A close no CME document states is not here (issue #571).
+ * A close on a date no listed document covers (a 2018 to 2023 holiday whose schedule was not read, and every unlisted
+ * date from 2024) applies the same rule, labelled RULE_SOURCE in `closeSources`, and the private overlay may replace
+ * it. A close neither a listed document nor the rule gives is not here (issue #571).
  */
 const CLOSE_RULES = Object.freeze({
     holiday: {equity: ct(12), metals: (date) => (date < '2022-01-01' ? ct(12) : ct(13, 30))},
@@ -395,10 +400,9 @@ function expectedDays(year, overlay = null) {
         out.closeSources = Object.fromEntries(sourced.map(([r, c]) => [r, c.confirmed ? c.source : RULE_SOURCE]));
         return out;
     });
-    for (const e of (checkedOverlay(overlay) || {entries: []}).entries) {
-        if (!e.date.startsWith(`${year}-`)) continue;
-        applyOverlayEntry(days, e);
-    }
+    (checkedOverlay(overlay) || {entries: []}).entries.forEach((e, i) => {
+        if (e.date.startsWith(`${year}-`)) applyOverlayEntry(days, e, i);
+    });
     return days.map((d) => Object.freeze(Object.assign(d, {roots: Object.freeze(d.roots.slice()),
         closes: Object.freeze(d.closes), closeSources: Object.freeze(d.closeSources)})))
         .sort((a, b) => a.date.localeCompare(b.date));
@@ -408,17 +412,17 @@ function expectedDays(year, overlay = null) {
  * Put one overlay entry into the year's days: the close of its root on its date. A date with no rule entry gets an
  * 'early' entry of its own (`verified: false`). A root a rule entry leaves out (3 July for GC) is added to it. It
  * replaces a rule close only on a date no listed CME document covers. Refused (OVERLAY_CONFLICT): an entry for a root
- * a holiday closes, or for a close a listed CME document states for that date.
+ * a holiday closes, or for a close a listed CME document states for that date. The message names the entry by its
+ * index `i` only, never its root, date or close.
  */
-function applyOverlayEntry(days, e) {
+function applyOverlayEntry(days, e, i) {
     let day = days.find((d) => d.date === e.date);
     if (!day) {
         day = {date: e.date, name: OVERLAY_NAME, kind: 'early', roots: [], verified: false, source: OVERLAY_SOURCE,
             note: OVERLAY_NOTE, closes: {}, closeSources: {}};
         days.push(day);
     }
-    const conflict = (what) => new CalendarOverlayError(`The overlay entry for ${e.root} on ${e.date} ${what}`,
-        'OVERLAY_CONFLICT');
+    const conflict = (what) => new CalendarOverlayError(`${OVERLAY_FILE} entry ${i} ${what}`, 'OVERLAY_CONFLICT');
     if (day.kind === 'holiday' && !day.open.includes(e.root)) throw conflict('falls on a day the root is closed');
     if (day.closeSources[e.root] !== undefined && day.closeSources[e.root] !== RULE_SOURCE) {
         throw conflict('replaces a close a CME document states for that date');

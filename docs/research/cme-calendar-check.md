@@ -384,11 +384,13 @@ code was corrected from `OZT` to `TRYOZ`.
 
 ## Left open
 
-- The gold table entry no CME notice explains stays unverified.
+- The gold close no CME notice explains is no longer in the code (issue #571): it is an entry of the private calendar
+  overlay, which stays unverified.
 - Gold first notice day: no definition field carries it and no CME page could be read, so it is checked against its
   own rule and one secondary source that states the same rule (section "Roll anchors"); `rollAnchorVerified` stays
   false for GC.
 - Early-close clock times were not in the code when this was written. Issue #456 added them to the table as `closes`
-  and `buildSetups` reads them from a reconciled calendar. Issue #571 then kept in the code only the closes CME
-  documents state, and moved the others to the private calendar overlay. They are the last bar's end in the data, so a close a minute
-  or two later than the last trade would read a minute or two early; re-run the script after any change.
+  and `buildSetups` reads them from a reconciled calendar. Issue #571 then kept in the code only the closes the rule
+  of the listed CME documents gives, and moved the others to the private calendar overlay. The overlay's closes are
+  the last bar's end in the data, so a close a minute or two later than the last trade would read a minute or two
+  early; re-run the script after any change.
