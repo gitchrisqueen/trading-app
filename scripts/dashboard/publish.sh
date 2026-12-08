@@ -155,10 +155,12 @@ main() {
         [ "$(g remote get-url --push origin)" = "$url" ] ||
             { alert 'origin has a separate push URL' 'clone the repository afresh'; return 1; }
     }
-    # The checkout is at the reviewed commit, and in/fetched names it: this run's fetch stage ran.
+    # The checkout is at the reviewed commit, and in/fetched names it: this run's fetch stage ran. HEAD is read as a
+    # file, not with git, so the export stage also works when another account owns the clone (git refuses to open a
+    # repository owned by someone else, and the export stage runs no git at all).
     fetched_ok() {
-        local head mark=''
-        head="$(g rev-parse --verify --quiet HEAD)" || head=''
+        local head='' mark=''
+        [ -f "$root/.git/HEAD" ] && read -r head < "$root/.git/HEAD"
         [ -f "$in/fetched" ] && read -r mark < "$in/fetched"
         if [ "$head" != "$commit" ] || [ "$mark" != "$commit" ]; then
             alert 'the checkout or in/fetched is not at DASHBOARD_REVIEWED_COMMIT, nothing run' \

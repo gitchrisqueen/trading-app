@@ -295,11 +295,18 @@ what fetch writes and the push stage can read what the export writes. Below, `<o
 
    | Path | Owner:group | Mode | Why |
    |---|---|---|---|
-   | `<STATE_DIR>` | `<owner>:dashpub` | 0750 | the export may enter it, not write it |
+   | `<STATE_DIR>` | `<owner>:dashpub` | 0750 (not the 0700 of Install, step 2) | the export may enter it, not write it |
    | `<STATE_DIR>/in` | `<owner>:dashpub` | 0750 | fetch writes it; the export reads it |
    | `<STATE_DIR>/out` | `<owner>:dashpub` | 2770 | the export writes it; the push stage reads it; fetch empties it (it owns the folder) |
    | `<CHECKOUT>` | `<owner>:dashpub`, recursively | group read, no group write (`chmod -R g+rX,g-w`) | the export reads `scripts/dashboard/export.js`; nothing else writes it |
-   | `<PAPER_STATE_DIR>`, `<WATCH_STATE_DIR>`, `<SHADOW_STATE_DIR>`, `<DENY_DIR>` | unchanged | read access for `dashpub` only, by ACL: `setfacl -R -m g:dashpub:rX <dir>` | the export reads them; the running tests keep their own owner and modes |
+   | `<PAPER_STATE_DIR>`, `<WATCH_STATE_DIR>`, `<SHADOW_STATE_DIR>`, `<DENY_DIR>` | unchanged | read access for `dashpub` only, by ACL: `setfacl -R -m g:dashpub:rX <dir>` and the default ACL `setfacl -R -d -m g:dashpub:rX <dir>`, so files the tests write later stay readable | the export reads them; the running tests keep their own owner and modes |
+
+   The folders, created or reset to that layout:
+   `install -d -o <owner> -g dashpub -m 0750 <STATE_DIR> <STATE_DIR>/in` and
+   `install -d -o <owner> -g dashpub -m 2770 <STATE_DIR>/out`.
+
+   The export stage reads the checkout's `.git/HEAD` as a file and runs no git, so git's refusal of a repository that
+   another account owns does not stop it.
 
 4. Copy the three services and the timer into `/etc/systemd/system/`, fill the placeholders as in the table above,
    and add to each `[Service]`: `Group=dashpub` and `UMask=0027` (in place of `UMask=0077`, so each file a stage writes
@@ -310,9 +317,11 @@ what fetch writes and the push stage can read what the export writes. Below, `<o
 6. Run probe 2 under the system manager as the export's account: the same command without `--user` and with
    `-p User=dashexport -p Group=dashpub`, as root. Expect the output given there.
 7. No lingering is needed: the system manager always runs.
-8. Run once by hand, outside the decision window: `systemctl start dashboard-publish-fetch.service`. Then check the
-   layout: `stat -c '%U:%G %a' <STATE_DIR>/out/dashboard.json` shows `dashexport:dashpub 640`, and the push stage's
-   last line is `dashboard: published ...`.
+8. Run once by hand, outside the decision window: `systemctl start dashboard-publish-fetch.service`. Then check:
+   the export stage's journal ends with `dashboard: exported out/dashboard.json, <N> s old`, with no
+   `dubious ownership` and no `not at DASHBOARD_REVIEWED_COMMIT` line; `stat -c '%U:%G %a'
+   <STATE_DIR>/out/dashboard.json` shows `dashexport:dashpub 640` (another mode means the export copy lacks
+   `UMask=0027`: fix it and run again); and the push stage's last line is `dashboard: published ...`.
 9. `systemctl enable --now dashboard-publish.timer`.
 10. Operate (below) works the same with `systemctl` and `journalctl` without `--user`: `systemctl --failed`,
     `journalctl -u dashboard-publish-fetch.service -u dashboard-publish-export.service -u

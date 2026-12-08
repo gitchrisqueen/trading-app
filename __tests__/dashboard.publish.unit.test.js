@@ -75,7 +75,6 @@ function setUp(exporter = `process.exitCode = require(${JSON.stringify(EXPORT)})
 function stage(t, name, env = {}, args = ['--dry-run']) {
     const inherited = Object.assign({}, process.env);
     delete inherited.INVOCATION_ID;
-    delete inherited.MANAGERPID;
     const full = Object.assign(inherited, {
         PATH: `${t.bin}${path.delimiter}${process.env.PATH}`,
         DASHBOARD_REVIEWED_COMMIT: t.commit, DASHBOARD_NODE: process.execPath, DASHBOARD_STATE_DIR: t.state,
@@ -455,6 +454,26 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
             'a GitHub token is set in the export stage, nothing run', 'remove the token source from the export unit')]);
     });
 
+    test('the export stage runs no git, so a clone owned by another account (git refuses it) still exports', () => {
+        const t = setUp();
+        expect(stage(t, 'fetch').code).toBe(0);
+        // A git that refuses everything, as git does for a repository owned by another account.
+        const noGit = path.join(t.base, 'nogit');
+        fs.mkdirSync(noGit);
+        const marker = path.join(t.base, 'git-called');
+        fs.writeFileSync(path.join(noGit, 'git'), `#!/bin/sh\ntouch '${marker}'\n` +
+            "echo 'fatal: detected dubious ownership in repository' >&2\nexit 128\n", {mode: 0o755});
+        const r = stage(t, 'export', {PATH: `${noGit}${path.delimiter}${t.bin}${path.delimiter}${process.env.PATH}`});
+        expect([r.code, r.alerts]).toEqual([0, []]);
+        expect(fs.existsSync(outFile(t))).toBe(true);
+        expect(fs.existsSync(marker)).toBe(false);
+        // HEAD moved away from the reviewed commit is still caught without git.
+        fs.writeFileSync(path.join(t.checkout, '.git', 'HEAD'), 'ref: refs/heads/master\n');
+        expect(stage(t, 'export').alerts).toEqual([alertOf(
+            'the checkout or in/fetched is not at DASHBOARD_REVIEWED_COMMIT, nothing run',
+            `run the fetch stage, ${again('export')}`)]);
+    });
+
     test('a symlink for out/dashboard.json or out/ is never pushed, and the export never leaves one', () => {
         const t = setUp();
         clockAt(t, '1200');
@@ -731,6 +750,11 @@ describe('what a real run may write to, and where the credential and node may be
         expect(t).toContain(candidateLine);
         expect(t.indexOf(candidateLine)).toBeLessThan(t.indexOf('mv -f -- "$candidate" "$out/dashboard.json" ||'));
         expect(t).toContain('[ -e "${HOME:-/}/.config" ] || reaches_others; }; then');
+        // The export stage runs no git: fetched_ok reads HEAD as a file.
+        const fetched = t.indexOf('fetched_ok() {');
+        expect(t.slice(fetched, fetched + 3)).toEqual(['fetched_ok() {', "local head='' mark=''",
+            '[ -f "$root/.git/HEAD" ] && read -r head < "$root/.git/HEAD"']);
+        expect(where(/(^|[^A-Za-z0-9_$-])(g|gt)\s/).filter((f) => f === 'stage_export')).toEqual([]);
         const reach = t.indexOf('reaches_others() {');
         expect(t.slice(reach, reach + 13)).toEqual(['reaches_others() {', 'local procfs=/proc p',
             'if [ -n "${DASHBOARD_TEST_PROC:-}" ]; then', '[ -z "${INVOCATION_ID:-}" ] || return 0',
