@@ -72,9 +72,9 @@ describe('render with the sample', () => {
 
     test('futures: checklist progress and no result numbers', () => {
         expect(out['futures-body']).toContain('1 of 5 steps done.');
-        // The sample's one done step sorts after the open ones.
-        expect(out['futures-body'].indexOf('Run the research tests'))
-            .toBeLessThan(out['futures-body'].indexOf('Check what the freeze needs'));
+        // The sample's steps keep the test sequence: its one done step, the first in the sequence, comes first.
+        expect(out['futures-body'].indexOf('Check what the freeze needs'))
+            .toBeLessThan(out['futures-body'].indexOf('Run the research tests'));
         expect(out['futures-body']).toContain('This test uses licensed market data, so its numbers stay private. ' +
             'When it ends, this page shows only the verdict: passed or failed.');
         expect(out['futures-body']).not.toMatch(/until the results are published/);
@@ -260,9 +260,24 @@ describe('futures checklist fold (phones)', () => {
     const order = (html) => [...html.matchAll(/<span>(step \d+)<\/span>/g)].map((m) => m[1]);
     const tag = (html, text) => html.split('<li').find((li) => li.includes(`<span>${text}</span>`));
 
-    test('open steps first, then done steps, each group in its original order', () => {
-        expect(order(D.renderFutures(mixed))).toEqual(['step 2', 'step 4', 'step 5', 'step 1', 'step 3']);
-        expect(order(D.renderFutures(mixed, true))).toEqual(['step 2', 'step 4', 'step 5', 'step 1', 'step 3']);
+    test('every step in issue order (the test sequence), each marked done or not done', () => {
+        expect(order(D.renderFutures(mixed))).toEqual(['step 1', 'step 2', 'step 3', 'step 4', 'step 5']);
+        expect(order(D.renderFutures(mixed, true))).toEqual(['step 1', 'step 2', 'step 3', 'step 4', 'step 5']);
+        const f = D.renderFutures(mixed);
+        expect(tag(f, 'step 1')).toContain('class="is-done"');
+        expect(tag(f, 'step 1')).toContain(', done</span>');
+        expect(tag(f, 'step 2')).toContain(', not done</span>');
+        expect(tag(f, 'step 2')).not.toContain('is-done');
+    });
+
+    test('folded, the open steps shown are the first 8 open steps in issue order', () => {
+        // Done and open steps interleaved: folding keeps open steps by their order among open steps.
+        const list = Array.from({length: 20}, (_, i) => step(i + 1, i % 2 === 0));
+        const c = D.renderFutures({checklist: list}, true);
+        const shown = [...c.split('<li').slice(1)].filter((li) => !/^[^>]* hidden>/.test(li))
+            .map((li) => /<span>(step \d+)<\/span>/.exec(li)[1]);
+        expect(shown).toEqual(['step 2', 'step 4', 'step 6', 'step 8', 'step 10', 'step 12', 'step 14', 'step 16']);
+        expect(c).toContain('and 2 more open steps');
     });
 
     test('a progress bar above the list, with counts from the data', () => {
