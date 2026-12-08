@@ -598,7 +598,7 @@ describe('front-month roll schedule', () => {
             expect(s.rolls).toEqual([]);
         });
 
-        test('the start reads only the first date's volume: later volume does not change it', () => {
+        test('the start reads only the volume of the first date: later volume does not change it', () => {
             const volumes = {'2024-03-22': {GCJ4: 400, GCM4: 40}, '2024-03-25': {GCJ4: 1, GCM4: 9999}};
             const s = rolls.frontMonthSchedule({tradeDates: weekdays('2024-03-22', '2024-04-10'), volumes,
                 contracts: gc});
