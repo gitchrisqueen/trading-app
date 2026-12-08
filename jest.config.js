@@ -159,6 +159,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // otascore (#421): measured 100 / 98.36 / 100 / 100
+        "**/src/engine/otascore.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
         // otazones: measured 100 / 100 / 100 / 100 (T28d)
         "**/src/engine/otazones.js": {
             "statements": 99,
@@ -678,6 +685,14 @@ module.exports = {
             "lines": 99
         },
         "**/src/backtest/cmerolls.js": {
+            "statements": 99,
+            "branches": 96,
+            "functions": 99,
+            "lines": 99
+        },
+        // CME continuous series, held-contract fills and roll costs (issue #424, part 424b).
+        // Measured 100 / 98.5 / 100 / 100.
+        "**/src/backtest/cmecontinuous.js": {
             "statements": 99,
             "branches": 96,
             "functions": 99,

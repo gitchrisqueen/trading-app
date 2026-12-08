@@ -65,8 +65,9 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). These are
   `verified: false`: the CME specification pages (listed in `SPEC_PAGES`) were not readable on 2026-12-08. A mismatch
   stops the run.
-- Fees: `FEES` holds no numbers. No public fee schedule could be read on 2026-12-08, and a figure typed from memory is
-  not a fact. Fill `usdPerSide` from the public page in `source` and set `verified`; `perSideFee` refuses a null.
+- Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08, including a clearing
+  assumption. Sources, conditions and what is not included are in [cme-continuous.md](cme-continuous.md#fees).
+  `perSideFee` still refuses a table entry whose `usdPerSide` is null.
 
 ## Front-month roll schedule (`src/backtest/cmerolls.js`)
 
@@ -82,8 +83,8 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   counts.
 - A contract whose anchor date is past the last trade date given is never refused, because the days left are unknown:
   pass dates that reach past the last roll.
-- The schedule feeds 424b, which owns the back-adjustment (the generic difference adjustment of #409), fills on the
-  held contract and roll costs.
+- The schedule feeds 424b ([cme-continuous.md](cme-continuous.md)), which owns the back-adjustment (the generic
+  difference adjustment of #409), fills on the held contract and roll costs.
 
 ## Opening-gap and first-hour setups (`src/backtest/cmesetups.js`, part 424c)
 
