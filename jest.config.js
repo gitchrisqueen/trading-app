@@ -394,7 +394,7 @@ module.exports = {
             "lines": 99
         },
         // Carry shadow parts 1 and 2 (issues #405, #406): decision core, start checks, test-network client, script.
-        // Measured in CI 2026-12-08: 100 / 100 / 100 / 100 for src/testnet; the script 100 / 92.36 / 100 / 100 (its
+        // Measured in CI 2026-12-08: 100 / 100 / 100 / 100 for src/testnet; the script 100 / 93.12 / 100 / 100 (its
         // uncovered branches are default arguments and the `?:` of messages).
         "**/src/testnet/*.js": {
             "statements": 99,
