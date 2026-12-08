@@ -1080,5 +1080,6 @@ module.exports = {
     normCdf, normInv, weeklyMoments, sampleVariance, expectedMaxSharpe, probabilisticSharpe, deflatedSharpeFromMoments,
     deflatedSharpe, effectiveTrials, backtestOverfitting, combinations, stationaryIndices, bootstrapVariance,
     superiorPredictiveAbility, ledgerStatistics, walkForwardStatistics, summariseLogits, sharpeOf, StatsError,
+    dispersionPool,
     THRESHOLDS, DEFAULTS, EULER_GAMMA, WEEKS_PER_YEAR, NO_R_STRATEGIES, BASES,
 };

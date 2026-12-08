@@ -33,6 +33,7 @@
     "eval:gonogo": "node scripts/eval/gonogo.js",
     "eval:card": "node scripts/eval/card.js",
     "eval:stitched-score": "node scripts/eval/stitched-score.js",
+    "eval:futures-score": "node scripts/eval/futures-score.js",
     "eval:leaderboard": "node scripts/eval/leaderboard.js",
     "eval:code": "node scripts/eval/code-eval.js",
     "eval:mutation": "node scripts/eval/mutation.js",

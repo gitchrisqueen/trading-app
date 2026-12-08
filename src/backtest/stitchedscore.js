@@ -109,13 +109,15 @@ function modelBlock(model, seedsList, perRun) {
 }
 
 /**
- * The stitched random entry of a walk-forward, both entry models.
+ * Each test run's random entry, both entry models: per model, one `randomEntryOfRun` result per fold that has a trade
+ * to match, in fold order. Kept apart from the stitching so that the futures scoring, which pools six walk-forwards,
+ * can stitch the runs of every cell at once.
  * @param {Array<{fold, bars, settings, trades}>} folds  the test runs that traded, in fold order (`trades` are the
  *        scored trades of the fold's window)
  * @param {number} [seedCount=1000]  tests only: the commands never change it
- * @returns {{random_entry: Object, entry_cost_bound: Object}}
+ * @returns {{random_entry: Array, entry_cost_bound: Array}}
  */
-function stitchedRandomEntry(folds, seedCount = SEEDS) {
+function randomEntryPerRun(folds, seedCount = SEEDS) {
     const seeds = baselines.deriveSeeds(MASTER_SEED, seedCount);
     const out = {};
     for (const model of MODELS) {
@@ -125,9 +127,32 @@ function stitchedRandomEntry(folds, seedCount = SEEDS) {
                 entryFill: model.entryFill, seeds});
             if (run !== null) perRun.push(run);
         }
-        out[model.key] = modelBlock(model, seeds, perRun);
+        out[model.key] = perRun;
     }
     return out;
+}
+
+/**
+ * Stitch the per-run results of both entry models (seed s: the total R over the total trades of seed s in every run).
+ * @param {{random_entry: Array, entry_cost_bound: Array}} perRunByModel  as `randomEntryPerRun` gives them
+ * @param {number} [seedCount=1000]
+ * @returns {{random_entry: Object, entry_cost_bound: Object}}
+ */
+function stitchRuns(perRunByModel, seedCount = SEEDS) {
+    const seeds = baselines.deriveSeeds(MASTER_SEED, seedCount);
+    const out = {};
+    for (const model of MODELS) out[model.key] = modelBlock(model, seeds, perRunByModel[model.key]);
+    return out;
+}
+
+/**
+ * The stitched random entry of a walk-forward, both entry models.
+ * @param {Array<{fold, bars, settings, trades}>} folds  as for `randomEntryPerRun`
+ * @param {number} [seedCount=1000]  tests only: the commands never change it
+ * @returns {{random_entry: Object, entry_cost_bound: Object}}
+ */
+function stitchedRandomEntry(folds, seedCount = SEEDS) {
+    return stitchRuns(randomEntryPerRun(folds, seedCount), seedCount);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -300,21 +325,15 @@ function bindCosts2xFile(file, wf, windows, rows, source) {
 }
 
 /**
- * Score a stitched walk-forward from its folders. Reads only; the command writes the files.
+ * Read a stitched walk-forward's folders and everything that is scored from them: the checks on the log, the
+ * doubled-cost file and every test and doubled-cost run, the trades of both, the halts and, for each fold that
+ * traded, the bars, settings and scored trades its random entry is drawn from. Reads only. The futures scoring
+ * (src/backtest/futuresscore.js) reads each of its six cells this way and pools the pieces.
  * @param {string} wfDir       walkforward/<id>/ (runs/ holds the test runs)
  * @param {string} costs2xDir  the doubled-cost file or its folder
- * @param {Object} options
- * @param {string} options.logText  the walk-forward command's log (the `RISK LIMIT` lines, for A4)
- * @param {string} options.id       this command's --id, recorded
- * @param {string} options.writer   this command's --writer, recorded
- * @param {string} [options.config12]  which walk-forward, when two share an id
- * @param {string} [options.trialsDir]  the ledger folder (default: the repo's)
- * @param {Object} [options.reference]  {evalDir, holdoutReference, loadHistory} follow: they are the score's own
- *        options (src/backtest/score.js, scoreRunFolder)
- * @param {number} [options.seeds]  tests only: the commands never change the seed count
- * @returns {{score: Object, baselines: Object}}  the contents of score.json and stitched-baselines.json
+ * @param {Object} options     as scoreWalkForwardFolders
  */
-function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
+function readWalkForwardCell(wfDir, costs2xDir, options) {
     const id = path.basename(path.resolve(wfDir));
     if (!NAME_RE.test(id)) {
         throw new StitchedScoreError(`walk-forward id ${JSON.stringify(id)} is not a folder name`, 'BAD_NAME');
@@ -363,6 +382,27 @@ function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
         foldInputs.push({fold: win.fold, bars, settings: baselines.costSettings(config), trades: scored,
             trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256});
     }
+    return {id, wf, rows, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks};
+}
+
+/**
+ * Score a stitched walk-forward from its folders. Reads only; the command writes the files.
+ * @param {string} wfDir       walkforward/<id>/ (runs/ holds the test runs)
+ * @param {string} costs2xDir  the doubled-cost file or its folder
+ * @param {Object} options
+ * @param {string} options.logText  the walk-forward command's log (the `RISK LIMIT` lines, for A4)
+ * @param {string} options.id       this command's --id, recorded
+ * @param {string} options.writer   this command's --writer, recorded
+ * @param {string} [options.config12]  which walk-forward, when two share an id
+ * @param {string} [options.trialsDir]  the ledger folder (default: the repo's)
+ * @param {Object} [options.reference]  {evalDir, holdoutReference, loadHistory} follow: they are the score's own
+ *        options (src/backtest/score.js, scoreRunFolder)
+ * @param {number} [options.seeds]  tests only: the commands never change the seed count
+ * @returns {{score: Object, baselines: Object}}  the contents of score.json and stitched-baselines.json
+ */
+function scoreWalkForwardFolders(wfDir, costs2xDir, options) {
+    const {wf, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks} =
+        readWalkForwardCell(wfDir, costs2xDir, options);
     const random = stitchedRandomEntry(foldInputs, options.seeds === undefined ? SEEDS : options.seeds);
 
     const cfg = score.resolveConfig();
@@ -419,8 +459,8 @@ function criteria(result) {
 }
 
 module.exports = {
-    scoreWalkForwardFolders, stitchedRandomEntry, stitchSeeds, randomEntryOfRun, parseHalts, testHalts, checkLog,
-    criteria, bindCosts2xFile, mergeChecks, folderOf, StitchedScoreError, SCORE_FILE, BASELINES_FILE,
-    BASELINES_VERSION, SEEDS,
-    MASTER_SEED, MODELS,
+    scoreWalkForwardFolders, readWalkForwardCell, stitchedRandomEntry, randomEntryPerRun, stitchRuns, stitchSeeds,
+    randomEntryOfRun,
+    parseHalts, testHalts, checkLog, criteria, bindCosts2xFile, mergeChecks, folderOf, StitchedScoreError,
+    SCORE_FILE, BASELINES_FILE, BASELINES_VERSION, SEEDS, MASTER_SEED, MODELS, sha256,
 };
