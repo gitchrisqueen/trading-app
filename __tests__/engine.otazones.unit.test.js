@@ -13,6 +13,7 @@ const oddsEnhancers = require('../src/engine/oddsenhancers');
 const StrategyEngine = require('../src/engine/strategyengine');
 const {createParams, assertScoringRules, SCORE_MODES} = require('../src/engine/params');
 const SimBroker = require('../src/backtest/simbroker');
+const otaScore = require('../src/engine/otascore');
 const f = require('./fixtures/candles');
 const {makeLogic, useFixedClock, LTF} = require('./fixtures/harness');
 
@@ -393,5 +394,117 @@ describe('the engine under ota chooses the zone (TRADE fixture)', () => {
         const spy = jest.spyOn(tl, 'getTradeOrder');
         tl.determineTrades();
         expect(spy.mock.calls.some(([z]) => z === outer)).toBe(true);
+    });
+});
+
+describe('the ota score map reaches the entry through decide (#445)', () => {
+    beforeEach(useFixedClock);
+    afterEach(() => jest.restoreAllMocks());
+
+    // The TRADE fixture's demand zone is 92 (proximal) to 88 (distal). Bars 11 and 12 rally away from it; each tail
+    // below is a visit that ends on the last closed bar, which is the bar the confirmation entry reads.
+    const tail = (...rows) => f.TRADE.concat(rows.map((r, i) => f.bar(13 + i, ...r)));
+    // A bar that reaches the proximal line and closes back above it (rule 2.3: the first branch)
+    const REACH = tail([105, 105.5, 91.5, 93]);
+    // A bar that closes inside the zone, then one that closes above the proximal line without reaching it (rule 2.4:
+    // the second branch, "the prior bar closed inside the zone")
+    const PRIOR_INSIDE = tail([105, 105.5, 90, 91.5], [91.5, 94, 92.5, 93]);
+    const NO_SIGNAL = f.TRADE;
+
+    /** Stub the six enhancers so their points sum to `total`, filled in the order of the spec (strength first). */
+    function scored(total) {
+        const order = ['strength', 'profitMargin', 'bigPicture', 'retracements', 'time', 'arrival'];
+        const caps = [2, 2, 2, 2, 1, 1];
+        let left = total;
+        const enhancers = {};
+        order.forEach((name, i) => {
+            enhancers[name] = Math.min(caps[i], left);
+            left -= enhancers[name];
+        });
+        jest.spyOn(otaScore, 'scoreSetup').mockReturnValue(enhancers);
+    }
+
+    function intentFor(bars, price, score, params = {}) {
+        scored(score);
+        const logic = {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0, ...params};
+        const {tl, connector} = makeLogic({bars: {[LTF]: bars}, price: price, logic: {params: logic}});
+        tl.assessTimeFrame(LTF);
+        const maps = tl.zoneMap.get(LTF);
+        const result = {zones: {LTF: maps}, freshnessStates: {LTF: new Map()}, htfReward: 3, htfRisk: 1,
+            curve: 'EQUAL', trend: 'UP'};
+        const snapshot = {timeframes: {LTF: LTF}, prices: {LTF: price}, now: f.NOW,
+            orderTypes: connector.getOrderTypes()};
+        const se = new StrategyEngine(logic);
+        return se.decideTrades(result, {LTF: tl.barMap.get(LTF)}, snapshot, se.params)
+            .find((i) => i.bracketOrder.direction === 'buy');
+    }
+
+    test('the map itself: 9 limit, 8 confirmation, 7 no trade, at the default scores', () => {
+        expect(oddsEnhancers.decide(9, P)).toEqual({accepted: true, entryMode: 'limit', reason: null});
+        expect(oddsEnhancers.decide(10, P).entryMode).toBe('limit');
+        expect(oddsEnhancers.decide(8, P)).toEqual({accepted: true, entryMode: 'confirmation', reason: null});
+        expect(oddsEnhancers.decide(7, P)).toEqual({accepted: false, entryMode: null, reason: 'Score was too low'});
+        // The engine's own entry mode follows the score, whatever the global entryMode says
+        expect(oddsEnhancers.entryParams(createParams({scoreMode: 'ota', entryMode: 'limit'}), 8).entryMode)
+            .toBe('confirmation');
+        expect(oddsEnhancers.entryParams(createParams({scoreMode: 'ota', entryMode: 'confirmation'}), 9).entryMode)
+            .toBe('limit');
+    });
+
+    test('a score of 8 with a confirming bar is a confirmation entry: a market buy at that bar\'s close', () => {
+        const intent = intentFor(REACH, 93, 8);
+        expect(intent).toMatchObject({accepted: true, score: 8, entryMode: 'confirmation', reason: null});
+        expect(intent.bracketOrder.entry).toMatchObject({price: 93, orderType: 'buy_market'});
+        expect(intent.bracketOrder.confirmedBarTime).toBe(REACH[REACH.length - 1].time);
+        // The stop sits past the distal line (88), not at the proximal line
+        expect(intent.bracketOrder.stop.price).toBeLessThan(88 + 1e-9);
+    });
+
+    test('a score of 9 on the same bars is a limit entry at the proximal line', () => {
+        const intent = intentFor(REACH, 93, 9);
+        expect(intent).toMatchObject({accepted: true, score: 9, entryMode: 'limit'});
+        expect(intent.bracketOrder.entry).toMatchObject({price: 92, orderType: 'buy_limit'});
+        expect(intent.bracketOrder.confirmedBarTime).toBeUndefined();
+    });
+
+    test('a score of 7 is no trade, with the reason', () => {
+        const intent = intentFor(REACH, 93, 7);
+        expect(intent).toMatchObject({accepted: false, score: 7, entryMode: null, reason: 'Score was too low'});
+    });
+
+    test('a score of 8 with no confirming bar builds no bracket for the cell', () => {
+        expect(intentFor(NO_SIGNAL, f.TRADE_PRICE, 8)).toBeUndefined();
+        // A score of 9 on the same bars still rests a limit order
+        expect(intentFor(NO_SIGNAL, f.TRADE_PRICE, 9)).toMatchObject({accepted: true, entryMode: 'limit'});
+    });
+
+    test('rule 2.4, second branch: the prior bar closed inside the zone and this bar closes back above the line', () => {
+        const intent = intentFor(PRIOR_INSIDE, 93, 8);
+        expect(intent).toMatchObject({accepted: true, entryMode: 'confirmation'});
+        expect(intent.bracketOrder.entry).toMatchObject({price: 93, orderType: 'buy_market'});
+        expect(intent.bracketOrder.confirmedBarTime).toBe(PRIOR_INSIDE[PRIOR_INSIDE.length - 1].time);
+        // That last bar's low (92.5) stays above the proximal line, so the first branch alone gives no signal
+        const last = PRIOR_INSIDE[PRIOR_INSIDE.length - 1];
+        expect(last.low).toBeGreaterThan(92);
+        expect(exits.confirmationEntry('buy', 92, 88, [last])).toBeNull();
+    });
+
+    test('the prior bar outside the zone: the same last bar gives no signal', () => {
+        const outside = tail([105, 105.5, 100, 101], [101, 102, 92.5, 93]);
+        expect(intentFor(outside, 93, 8)).toBeUndefined();
+    });
+
+    test('TradingLogic gives the same entry for a score of 8', () => {
+        scored(8);
+        const logic = {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0};
+        const {tl, connector} = makeLogic({bars: {[LTF]: REACH}, price: 93, logic: {params: logic}});
+        tl.assessTimeFrame(LTF);
+        tl.curve = tl.curvePlacements.EQUAL;
+        tl.trend = tl.trends.UP;
+        const spy = jest.spyOn(tl, 'getTradeOrder');
+        tl.determineTrades();
+        const orders = spy.mock.results.map((r) => r.value).filter((o) => o && o.bracketOrder);
+        const buy = orders.find((o) => o.bracketOrder.direction === 'buy');
+        expect(buy.bracketOrder.entry).toMatchObject({price: 93, orderType: connector.getOrderTypes().buymarket});
     });
 });
