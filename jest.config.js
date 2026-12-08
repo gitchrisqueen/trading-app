@@ -159,6 +159,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // otascore (#421): measured 100 / 98.36 / 100 / 100
+        "**/src/engine/otascore.js": {
+            "statements": 99,
+            "branches": 97,
+            "functions": 99,
+            "lines": 99
+        },
         // matrix: measured 100 / 100 / 100 / 100
         "**/src/engine/matrix.js": {
             "statements": 99,

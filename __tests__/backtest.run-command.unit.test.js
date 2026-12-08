@@ -150,6 +150,19 @@ describe('config', () => {
         expect(engineParams(normaliseConfig(Object.assign({scoreMode: 'seiden'}, base))).scoreMode).toBe('seiden');
     });
 
+    test('scoreMode ota (#421) is accepted with the spec exit rules and refused with Plan #2 or the legacy exits', () => {
+        const base = {data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01', scoreMode: 'ota'};
+        expect(normaliseConfig(base).scoreMode).toBe('ota');
+        expect(engineParams(normaliseConfig(base)).scoreMode).toBe('ota');
+        expect(normaliseConfig(Object.assign({exitPlan: 'zone_target'}, base)).exitPlan).toBe('zone_target');
+        expect(() => normaliseConfig(Object.assign({exitPlan: 'plan2'}, base))).toThrow(/Config scoreMode 'ota' refuses/);
+        expect(() => normaliseConfig(Object.assign({exitRules: 'legacy'}, base))).toThrow(/needs exitRules 'spec'/);
+        expect(() => normaliseConfig(Object.assign({scoringRules: 'legacy'}, base))).toThrow(/needs scoringRules/);
+        // Plan #2 stays valid under the other modes
+        expect(normaliseConfig({data: {manifest: 'm.json'}, from: '2024-01-01', to: '2024-02-01',
+            exitPlan: 'plan2'}).exitPlan).toBe('plan2');
+    });
+
     test('times accept epoch ms', () => {
         expect(parseTime(Date.UTC(2024, 0, 1), 'from')).toBe(Date.UTC(2024, 0, 1));
     });

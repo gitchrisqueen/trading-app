@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
 const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MODES, createParams,
-    DEFAULT_PARAMS} = require('../../src/engine/params');
+    DEFAULT_PARAMS, assertScoringRules} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
 const {MARKET_SETUPS} = require('../../src/engine/market');
 const {SIZING_MODES} = require('../../src/engine/sizing');
@@ -204,6 +204,14 @@ function normaliseConfig(raw) {
     }
     try {
         exits.assertExitRules(Object.assign({}, DEFAULT_PARAMS, exitParams), true);
+    } catch (e) {
+        throw new Error(`Config ${e.message}`);
+    }
+    // `scoreMode: 'ota'` (issue #421) needs the spec scoring, freshness and exit rules and refuses Plan #2 (P21): refuse
+    // it here, at the config, rather than when the replay builds its engine
+    try {
+        assertScoringRules(createParams({scoringRules: scoringRules, scoreMode: scoreMode,
+            freshnessRules: freshnessRules, ...exitParams}), true);
     } catch (e) {
         throw new Error(`Config ${e.message}`);
     }
