@@ -149,6 +149,35 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
 - Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
   5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
 
+## Running the six configs
+
+The six walk-forwards are `backtests/futures-sd/fsd-<root>-<preset>.walkforward.json`. They run only after the
+pre-registration is frozen (its section 10), at the run commit, with a clean tree, and only on the dataset the freeze
+block names. Nothing here has been run on real data.
+
+Before the first run (from the repository root, because `dataset` is the relative path `data/cme`):
+
+1. Fetch the dataset with `scripts/data/fetch-databento-futures.js` ([cme-futures-data.md](cme-futures-data.md); the
+   key comes from the environment variable `DATABENTO_API_KEY`, never from a file in the repo). `data/` is gitignored.
+2. Check that the sha256 of `data/cme/manifest.json` equals the one in the freeze block.
+3. For each config, print the fold table with `--folds-only` (no data is read, no trial is written) and check it shows
+   22 folds.
+
+Then, for each cell in the order `es-daily`, `es-hourly`, `nq-daily`, `nq-hourly`, `gc-daily`, `gc-hourly`, with the
+ids, writers and log names of the pre-registration (section 6, "Runs, ids and caps"):
+
+```bash
+mkdir -p fsd-logs
+timeout --signal=TERM 24h npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json \
+  --id fsd-es-daily-a1 --writer fsd-es-daily --out walkforward 2>&1 | tee fsd-logs/es-daily-a1.log
+```
+
+Do not pass `--quiet`: the scoring reads the log (`docs/eval-futures-score.md`). If a cell stops (`DATA_CHANGED`,
+`SHA_MISMATCH`, `CALENDAR`, a kill), its folder says `failed`, every trial it wrote stays in the ledger and counts toward
+N, and the pre-registration allows one `-a2` re-run, only for a cause outside the strategy and the code
+([backtest-walkforward.md](backtest-walkforward.md), "A failure in window N"). Scoring a cell also needs its
+doubled-cost run and random-entry baselines, which cannot be made for a futures walk-forward yet (#473, #466 below).
+
 ## Not done here
 
 - The trade-date daily points the futures scoring joins on (#465) and the random-entry baselines on a linear contract
