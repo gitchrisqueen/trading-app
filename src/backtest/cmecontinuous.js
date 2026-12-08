@@ -19,7 +19,7 @@
 const {backAdjust} = require('./backadjust');
 const {sessionBounds} = require('./cmesessions');
 const {FUTURES_BOUNDARY_MS} = require('./futuresguard');
-const {PRODUCTS, parseSymbol, assertFacts, perSideFee, FEES} = require('./cmecontracts');
+const {PRODUCTS, parseSymbol, assertFacts, checkFacts, perSideFee, FEES} = require('./cmecontracts');
 
 /** First instant of the futures holdout (2025-12-01 00:00 UTC), the boundary of futuresguard.js. */
 const FUTURES_HOLDOUT_MS = FUTURES_BOUNDARY_MS;
@@ -118,6 +118,9 @@ function continuousSeries({minuteBars, schedule, fromMs = -Infinity, toMs = FUTU
     for (const [symbol, rows] of Object.entries(minuteBars || {})) {
         if (!Array.isArray(rows)) throw new ContinuousError('BAD_SCHEDULE', `minuteBars.${symbol} must be an array`);
         for (const r of rows) {
+            if (!r || !Number.isFinite(r.time)) {
+                throw new ContinuousError('BAD_BARS', `${symbol} has a bar whose time is not a finite number`);
+            }
             if (r.time >= FUTURES_HOLDOUT_MS) {
                 throw new ContinuousError('HOLDOUT', `${symbol} has a bar at ${new Date(r.time).toISOString()}, ` +
                     'at or after the futures holdout 2025-12-01T00:00:00Z; it is never read');
@@ -148,7 +151,8 @@ function heldBar(series, i) {
  * @param {{from: string, to: string, fromPrice: number, toPrice: number}} p.roll  an entry of `series.rolls`
  * @param {'long'|'short'} p.side  the position being rolled
  * @param {number} p.qty  whole contracts
- * @param {{root?: string, tickSize: number, tickValue: number}} p.facts  from `definitionToContract`
+ * @param {{symbol?: string, tickSize: number, tickValue: number}} p.facts  from `definitionToContract`; refused
+ *   when its symbol is another root's or its tick or tick value is not the root's specification
  * @param {number} p.slippageTicks  per leg, adverse, 0 or more; no default, the caller states it
  * @param {Object} [p.feeTable]  default `FEES`
  * @returns {{legs: Array<Object>, feesUsd: number, slippageUsd: number, costUsd: number}}
@@ -164,6 +168,14 @@ function rollFills({roll, side, qty, facts, slippageTicks, feeTable = FEES}) {
     }
     const root = parseSymbol(roll.from).root;
     if (!PRODUCTS[root] || parseSymbol(roll.to).root !== root) throw new RangeError('a roll stays within one root');
+    if (!facts || (facts.symbol !== undefined && parseSymbol(facts.symbol).root !== root)) {
+        throw new RangeError(`facts do not belong to the ${root} roll`);
+    }
+    // wrong tick or tick value for the root (for example ES facts on a gold roll) must not price a roll
+    const check = checkFacts({symbol: roll.from, tickSize: facts.tickSize, tickValue: facts.tickValue});
+    if (!check.ok) {
+        throw new RangeError(`facts do not match ${root}: ${check.mismatches.map((m) => m.field).join(', ')}`);
+    }
     const fee = perSideFee(root, feeTable);
     const slip = slippageTicks * facts.tickSize;
     const closeSide = side === 'long' ? 'sell' : 'buy';

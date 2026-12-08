@@ -65,23 +65,64 @@ The difference between the two raw prices is not a cost. The close realises the 
 starts the new contract at its own price, and the adjusted series, shifted by that gap, stays continuous. Legs are on
 raw prices, so they are on the tick grid when the slippage is a whole number of ticks.
 
+Assumptions to know before reading a cost:
+
+- **Fill time.** Both legs are priced at the raw close of the reference minute, the last minute before the new session
+  opens that both contracts have a bar (for a Sunday-open roll, Friday 15:59 CT; about 49 hours before the open). A real
+  roll trades after the open, so the realised cost can differ, and the weekend gap risk on the rolled position is not
+  charged as slippage. This is a simplification, stated, not measured.
+- **Two outright legs** are the conservative model. Rolling as a calendar spread is often cheaper in practice; it is not
+  modelled.
+- **The gap** comes from one minute's close of each contract at the reference minute, not from settlement prices.
+- `facts` must match the roll's root: a symbol of another root, or a tick or tick value that is not the root's
+  specification, refuses (`RangeError`).
+
+## Run the tests
+
+```bash
+npm ci
+npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.unit.test.js
+```
+
+## Refusals
+
+| Code or error | Cause | What to do |
+|---|---|---|
+| `HOLDOUT` | `toMs` or an input bar is at or after 2025-12-01 00:00 UTC | Cut the range; the holdout is never read here |
+| `BAD_BARS` | a bar has no finite `time` | Fix the converter output |
+| `BAD_SCHEDULE` | the schedule is not a `frontMonthSchedule` result, or a bars entry is not an array | Pass the real inputs |
+| `UNIT_REFUSED` | `unitOfMeasure` is not `IPNT` (ES, NQ) or `OZT` (GC) | Check the first real `definitions.csv`; change `UNIT_OF_MEASURE` only on that evidence |
+| `CURRENCY_REFUSED` | the definition's currency is not USD | Check the definition |
+| `BAD_DEFINITION` | a tick or point value is not a positive decimal | Check the definition |
+| `NO_REFERENCE` (`BackAdjustError`) | the two contracts share no minute within `maxLookbackBars` before a roll | Fetch the missing bars; raise `maxLookbackBars` only on evidence of a long closure |
+| `NO_DATA_AFTER_ROLL` (`BackAdjustError`) | the new contract has no bar at or after its roll | Fetch the missing bars |
+| `ExpiryError` (`CONTRACT_EXPIRING`, `NO_NEXT_CONTRACT`, `NO_EXPIRY_DATE`) | from the schedule: the next contract is in its last 5 trade dates, or none is listed | Fix the contract list or dates |
+| `FactsError` (`NO_FEE`, `BAD_FEE`, `MISMATCH`) | a fee entry is missing, null or not a number of 0 or more; a definition disagrees with the specification | Fix the table or the definition |
+
 ## Fees
 
 `FEES` in `cmecontracts.js` holds, per root and per side per contract, the CME exchange fee for a non-member, the NFA
-fee and a broker commission. All were read on 2026-12-08 from one public page, the commission table of a retail
-futures broker (https://www.discounttrading.com/commission-rates.html), standard-size contracts, no exchange
+fee, a broker commission and a clearing fee. All were read on 2026-12-08 from one public page, the commission table of
+a retail futures broker (https://www.discounttrading.com/commission-rates.html), standard-size contracts, no exchange
 membership:
 
-| Root | Exchange | NFA | Broker | Per side |
-|---|---|---|---|---|
-| ES | 1.38 | 0.01 | 0.49 | 1.88 |
-| NQ | 1.38 | 0.01 | 0.49 | 1.88 |
-| GC | 1.65 | 0.01 | 0.49 | 2.15 |
+| Root | Exchange | NFA | Broker | Clearing | Per side |
+|---|---|---|---|---|---|
+| ES | 1.38 | 0.01 | 0.49 | 0.40 | 2.28 |
+| NQ | 1.38 | 0.01 | 0.49 | 0.40 | 2.28 |
+| GC | 1.65 | 0.01 | 0.49 | 0.40 | 2.55 |
 
+- The broker figure is that page's 0 to 2,999 contracts a month tier. The clearing fee depends on the trading platform;
+  the page lists 0.05 to 0.40 per side, and the table takes the top, 0.40, so the modelled cost is not a floor. Not
+  included: exchange market-data fees and any other platform fee.
+- The page's own conditions: its schedule is for accounts opened after 25 March 2026 and for self-directed online
+  traders, and it says it was believed current as of 10/09/2026.
 - CME's own fee page and schedule PDF answered HTTP 403 to a plain request on 2026-12-08, so the exchange fees are
-  from this secondary source. `verified` stays false until someone compares them with CME's schedule.
-- One cross-check was made the same day: Interactive Brokers' public futures page
-  (https://www.interactivebrokers.com/en/pricing/commissions-futures.php) shows an ES exchange fee of 1.38. It shows
-  a commission of 0.85 per contract up to 1,000 contracts a month; the table above uses the lower 0.49 of the first
-  source. A run that wants the dearer broker passes its own table to `rollFills`.
-- The broker commission is an assumption stated here, not a CME figure. Fees change; the date read is in each row.
+  from this secondary source. `verified` stays false until someone compares them with CME's schedule and NFA's fee page.
+- Cross-check: Interactive Brokers' public futures page
+  (https://www.interactivebrokers.com/en/pricing/commissions-futures.php), read the same day with a browser user agent
+  (it answers 403 to some clients), has the worked example "1 ES Futures Contract = IBKR Execution Fee USD 0.85 +
+  Exchange Fee USD 1.38", so it agrees on the ES exchange fee, and its commission is the dearer 0.85. A run that wants
+  that broker passes its own table to `rollFills`.
+- The broker commission and the clearing figure are assumptions stated here, not CME figures. Fees change; the date
+  read is in each row.

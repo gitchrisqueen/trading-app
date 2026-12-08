@@ -46,20 +46,26 @@ const FEE_SOURCES = Object.freeze({
  * Fee table, USD per contract per side (issue #436). Each figure was read on 2026-12-08 from the public page in
  * `FEE_SOURCES.schedule` (a retail futures broker's commission table, standard-size contracts, no exchange
  * membership): `exchangeUsd` is the CME exchange fee (non-member), `nfaUsd` the NFA regulatory fee and `brokerUsd`
- * that broker's commission, which is the stated commission assumption, not a quote from CME. `usdPerSide` is their
- * sum. CME's own fee pages and schedule PDFs answered HTTP 403 to a plain request on 2026-12-08, so the exchange
- * fees come from this secondary source: `verified` stays false until someone compares them with CME's schedule.
- * The one cross-check made: a second broker's page (`FEE_SOURCES.corroboration`, read the same day) shows an ES
- * exchange fee of 1.38. Its commission was 0.85 per contract up to 1,000 contracts a month, so a run that wants a
- * dearer broker passes its own table. Fees change; the date read is part of the record.
+ * that broker's commission (its 0 to 2,999 contracts a month tier), which is the stated commission assumption, not a
+ * quote from CME. `clearingUsd` is 0.40, the top of the 0.05 to 0.40 per side range that page lists for clearing,
+ * which varies with the platform chosen: a deliberately high assumption so modelled costs are not a floor.
+ * `usdPerSide` is the sum of the four. Not included: exchange market-data fees and any other platform fee. The
+ * page's conditions: its
+ * schedule is for accounts opened after 25 March 2026 and for self-directed online traders, and it says it was
+ * believed current as of 10/09/2026. CME's own fee pages and schedule PDFs answered HTTP 403 to a plain request on
+ * 2026-12-08, so the exchange fees come from this secondary source: `verified` stays false until someone compares
+ * them with CME's schedule and NFA's fee page. A second broker's page (`FEE_SOURCES.corroboration`, read the same day
+ * with a browser user agent; its worked example reads "1 ES Futures Contract = IBKR Execution Fee USD 0.85 + Exchange
+ * Fee USD 1.38") agrees on the ES exchange fee; that page answers 403 to some clients. Fees change; the date read is
+ * part of the record.
  */
-function feeRow(exchangeUsd, nfaUsd, brokerUsd) {
-    return Object.freeze({exchangeUsd, nfaUsd, brokerUsd,
-        usdPerSide: Math.round((exchangeUsd + nfaUsd + brokerUsd) * 1e6) / 1e6, verified: false,
+function feeRow(exchangeUsd, nfaUsd, brokerUsd, clearingUsd) {
+    return Object.freeze({exchangeUsd, nfaUsd, brokerUsd, clearingUsd,
+        usdPerSide: Math.round((exchangeUsd + nfaUsd + brokerUsd + clearingUsd) * 1e6) / 1e6, verified: false,
         readOn: '2026-12-08', source: FEE_SOURCES.schedule});
 }
-const FEES = Object.freeze({ES: feeRow(1.38, 0.01, 0.49), NQ: feeRow(1.38, 0.01, 0.49),
-    GC: feeRow(1.65, 0.01, 0.49)});
+const FEES = Object.freeze({ES: feeRow(1.38, 0.01, 0.49, 0.40), NQ: feeRow(1.38, 0.01, 0.49, 0.40),
+    GC: feeRow(1.65, 0.01, 0.49, 0.40)});
 
 class FactsError extends Error {
     constructor(message, code) {
@@ -127,6 +133,10 @@ function perSideFee(root, table = FEES) {
     if (!fee) throw new FactsError(`no fee entry for ${JSON.stringify(root)}`, 'NO_FEE');
     if (fee.usdPerSide === null) {
         throw new FactsError(`fee for ${root} is not filled in: read it from ${fee.source}`, 'NO_FEE');
+    }
+    if (typeof fee.usdPerSide !== 'number' || !Number.isFinite(fee.usdPerSide) || fee.usdPerSide < 0) {
+        throw new FactsError(`fee for ${root} must be a number of USD, 0 or more, got ` +
+            `${JSON.stringify(fee.usdPerSide)}`, 'BAD_FEE');
     }
     return fee.usdPerSide;
 }

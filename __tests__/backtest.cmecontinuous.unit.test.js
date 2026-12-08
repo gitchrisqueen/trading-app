@@ -194,6 +194,13 @@ describe('continuous series over a roll week', () => {
         expect(() => cont.continuousSeries({minuteBars: {ESZ5: [ok]}, schedule, toMs: Date.UTC(2025, 11, 2)}))
             .toThrow(/futures holdout/);
         expect(() => cont.continuousSeries({minuteBars: {ESZ5: [ok]}, schedule, toMs: NaN})).toThrow(/holdout/);
+        // a bar exactly one minute before the boundary is read; a bar with no usable time refuses
+        const edge = {...ok, time: Date.UTC(2025, 11, 1) - MIN};
+        expect(cont.continuousSeries({minuteBars: {ESZ5: [edge]}, schedule}).length).toBe(1);
+        for (const time of [NaN, undefined, '2025-12-02']) {
+            expect(() => cont.continuousSeries({minuteBars: {ESZ5: [{...ok, time}]}, schedule}))
+                .toThrow(/not a finite number/);
+        }
     });
 
     test('a bad schedule or bars refuse', () => {
@@ -211,21 +218,21 @@ describe('roll cost: two fills on raw prices, each with fee and slippage', () =>
     test('a long position sells the old contract and buys the new one, against it by the slippage', () => {
         const r = cont.rollFills({roll, side: 'long', qty: 2, facts: es, slippageTicks: 1});
         expect(r.legs).toEqual([
-            {action: 'close', contract: 'ESH4', side: 'sell', qty: 2, refPrice: 5000.25, price: 5000, feeUsd: 3.76,
+            {action: 'close', contract: 'ESH4', side: 'sell', qty: 2, refPrice: 5000.25, price: 5000, feeUsd: 4.56,
                 slippageUsd: 25},
-            {action: 'open', contract: 'ESM4', side: 'buy', qty: 2, refPrice: 5007.5, price: 5007.75, feeUsd: 3.76,
+            {action: 'open', contract: 'ESM4', side: 'buy', qty: 2, refPrice: 5007.5, price: 5007.75, feeUsd: 4.56,
                 slippageUsd: 25},
         ]);
-        expect(r.feesUsd).toBeCloseTo(7.52, 9);
+        expect(r.feesUsd).toBeCloseTo(9.12, 9);
         expect(r.slippageUsd).toBe(50);
-        expect(r.costUsd).toBeCloseTo(57.52, 9);
+        expect(r.costUsd).toBeCloseTo(59.12, 9);
     });
 
     test('a short position buys the old contract and sells the new one', () => {
         const r = cont.rollFills({roll, side: 'short', qty: 1, facts: es, slippageTicks: 2});
         expect(r.legs.map((l) => [l.action, l.side, l.price])).toEqual([['close', 'buy', 5000.75],
             ['open', 'sell', 5007]]);
-        expect(r.costUsd).toBeCloseTo(2 * 1.88 + 2 * 2 * 12.5, 9);
+        expect(r.costUsd).toBeCloseTo(2 * 2.28 + 2 * 2 * 12.5, 9);
     });
 
     test('gold uses its own fee and tick value, and zero slippage costs only the fees', () => {
@@ -233,7 +240,7 @@ describe('roll cost: two fills on raw prices, each with fee and slippage', () =>
         const r = cont.rollFills({roll: gc, side: 'long', qty: 3, facts: {tickSize: 0.1, tickValue: 10},
             slippageTicks: 0});
         expect(r.slippageUsd).toBe(0);
-        expect(r.costUsd).toBeCloseTo(2 * 3 * 2.15, 9);
+        expect(r.costUsd).toBeCloseTo(2 * 3 * 2.55, 9);
         expect(cont.rollFills({roll: gc, side: 'long', qty: 1, facts: {tickSize: 0.1, tickValue: 10},
             slippageTicks: 3}).slippageUsd).toBe(60);
     });
@@ -255,6 +262,22 @@ describe('roll cost: two fills on raw prices, each with fee and slippage', () =>
         expect(() => cont.rollFills({...base, roll: {...roll, to: 'NQM4'}})).toThrow(/one root/);
     });
 
+    test('facts of another root, or a tick that is not the root\'s, refuse', () => {
+        const gc = {from: 'GCJ4', to: 'GCM4', fromPrice: 2000.1, toPrice: 2010.3};
+        const base = {roll: gc, side: 'long', qty: 1, slippageTicks: 1};
+        expect(() => cont.rollFills({...base, facts: {...es, symbol: 'ESH4'}})).toThrow(/do not belong to the GC/);
+        expect(() => cont.rollFills({...base, facts: es})).toThrow(/do not match GC: tickSize, tickValue/);
+        expect(() => cont.rollFills({...base, facts: undefined})).toThrow(/do not belong/);
+        const ok = cont.rollFills({...base, facts: {symbol: 'GCJ4', tickSize: 0.1, tickValue: 10}});
+        expect(ok.slippageUsd).toBe(20);
+    });
+
+    test('a fee table with a negative or non-numeric figure refuses', () => {
+        for (const bad of [-1, NaN, '1.5']) {
+            expect(() => contracts.perSideFee('ES', {ES: {usdPerSide: bad}})).toThrow(/0 or more/);
+        }
+    });
+
     test('a roll taken from a built series prices on that roll\'s reference prices', () => {
         const {schedule, minuteBars} = fixture('2024-03-05');
         const s = cont.continuousSeries({minuteBars, schedule});
@@ -269,13 +292,14 @@ describe('fee table (issue #436)', () => {
     test('each root has a sourced figure that is the sum of its parts, read on 2026-12-08', () => {
         for (const root of ['ES', 'NQ', 'GC']) {
             const fee = contracts.FEES[root];
-            expect(fee.usdPerSide).toBeCloseTo(fee.exchangeUsd + fee.nfaUsd + fee.brokerUsd, 9);
+            expect(fee.usdPerSide).toBeCloseTo(fee.exchangeUsd + fee.nfaUsd + fee.brokerUsd + fee.clearingUsd, 9);
+            expect(fee.clearingUsd).toBe(0.4); // the top of the source's 0.05 to 0.40 range
             expect(fee).toMatchObject({readOn: '2026-12-08', verified: false, source: contracts.FEE_SOURCES.schedule});
             expect(contracts.perSideFee(root)).toBe(fee.usdPerSide);
         }
-        expect(contracts.perSideFee('ES')).toBe(1.88);
-        expect(contracts.perSideFee('NQ')).toBe(1.88);
-        expect(contracts.perSideFee('GC')).toBe(2.15);
+        expect(contracts.perSideFee('ES')).toBe(2.28);
+        expect(contracts.perSideFee('NQ')).toBe(2.28);
+        expect(contracts.perSideFee('GC')).toBe(2.55);
         expect(contracts.FEE_SOURCES.schedule).toMatch(/^https:\/\//);
     });
 });

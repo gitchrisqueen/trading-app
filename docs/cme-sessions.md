@@ -65,8 +65,9 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
   value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). These are
   `verified: false`: the CME specification pages (listed in `SPEC_PAGES`) were not readable on 2026-12-08. A mismatch
   stops the run.
-- Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08. Sources and parts are in
-  [cme-continuous.md](cme-continuous.md#fees). `perSideFee` still refuses a table entry whose `usdPerSide` is null.
+- Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08, including a clearing
+  assumption. Sources, conditions and what is not included are in [cme-continuous.md](cme-continuous.md#fees).
+  `perSideFee` still refuses a table entry whose `usdPerSide` is null.
 
 ## Front-month roll schedule (`src/backtest/cmerolls.js`)
 
