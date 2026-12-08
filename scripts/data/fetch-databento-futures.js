@@ -405,9 +405,10 @@ function createClient({
 const emptyOrMissing = (dir) => !fs.existsSync(dir) || fs.readdirSync(dir).length === 0;
 
 /** Converts the raw files in `rawDir` into the dataset in `settings.out`. `fetchInfo` goes into the manifest. */
-function convertRaw(settings, requests, rawDir, fetchInfo) {
+function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   const raw = (r) => path.join(rawDir, r.root, r.name);
   const defs = new Map();
+  defs.expirationChanges = [];
   const settlements = [];
   const bars = new Map();
   bars.dropped = 0;
@@ -416,6 +417,11 @@ function convertRaw(settings, requests, rawDir, fetchInfo) {
     const lines = (schema) => mine.filter((x) => x.schema === schema).map((x) => futures.readLines(raw(x)));
     const defsOfRoot = futures.loadDefinitions(lines('definition')[0], [root]);
     defsOfRoot.forEach((v, k) => defs.set(k, v));
+    for (const c of defsOfRoot.expirationChanges) {
+      defs.expirationChanges.push(c);
+      log(`expiration change: ${c.contract} (id ${c.instrument_id}) ${c.old_expiration} to ${c.new_expiration}, ` +
+        `recorded ${c.changed_at}; the later one is used`);
+    }
     for (const chunk of lines('ohlcv-1m')) futures.addBars(chunk, defsOfRoot, bars);
     const st = futures.loadSettlements(lines('statistics')[0], defsOfRoot);
     settlements.push(...st);
@@ -604,7 +610,7 @@ async function run(options, deps = {}) {
         missing.length > 0 ? missing[0].name : FETCH_INFO_FILE}); run the fetch again`);
     }
     const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
-    const manifest = convertRaw(settings, requests, rawDir, { ...info, converted_only: true });
+    const manifest = convertRaw(settings, requests, rawDir, { ...info, converted_only: true }, log);
     log(`rebuilt ${manifest.summary.contracts} contracts from ${rel(rawDir)} with no request`);
     return { total: info.total_cost_usd, requests, manifest };
   }
@@ -709,7 +715,7 @@ async function run(options, deps = {}) {
     })),
   };
   fs.writeFileSync(path.join(rawDir, FETCH_INFO_FILE), `${JSON.stringify(info, null, 2)}\n`);
-  const manifest = convertRaw(settings, requests, rawDir, info);
+  const manifest = convertRaw(settings, requests, rawDir, info, log);
   const { contracts, bar_rows: barRows } = manifest.summary;
   log(`wrote ${contracts} contracts, ${barRows} bar rows to ${rel(settings.out)}`);
   return { total, requests, manifest };

@@ -133,14 +133,20 @@ function contractName(rawSymbol, root, expirationMs, what) {
 }
 
 const describeDef = (d) => `${d.instrumentId} (${d.rawSymbol}, expires ${new Date(d.expirationMs).toISOString()})`;
+const isoOfNs = (ns) => new Date(Number(ns / NS_PER_MS)).toISOString();
 
 /**
  * Outright futures from a definition CSV: Map of instrument_id to
  * { symbol, rawSymbol, instrumentId, root, expirationMs, tickSize, pointValue, unitOfMeasure, currency }, where
  * `symbol` is the unique contract name (contractName) and `rawSymbol` the exchange's own.
- * Spreads and every class other than F are left out. A later record for the same id replaces an earlier one, but
- * only with the same expiration: one id with two expirations, or two ids with one contract name (same raw symbol and
- * year, so a real ambiguity), is refused with both ids and expirations in the message.
+ * Spreads and every class other than F are left out.
+ * One id may have several records, in any order (issue #478). When CME moves a contract's expiration, the record with
+ * the latest ts_recv wins, and each change is listed in `.expirationChanges` (instrument_id, contract,
+ * old_expiration, new_expiration, changed_at: the ts_recv of the first record that carries the new expiration).
+ * Without a ts_recv column, or when expirations flip back and forth or share a ts_recv, the id is refused. Every
+ * other field (raw symbol, asset, class, tick size, unit of measure quantity, unit, currency) must be the same in all
+ * records of an id, or the set is refused. Two ids with one contract name (same raw symbol and year, a real
+ * ambiguity) are refused with both ids and expirations in the message.
  * point_value is unit_of_measure_qty / 1e9 as Databento names it (docs/cme-futures-data.md says how to read it).
  */
 function loadDefinitions(lines, roots) {
@@ -151,43 +157,89 @@ function loadDefinitions(lines, roots) {
     'instrument_class', 'currency', 'asset',
   ], what);
   const col = header.index;
-  const out = new Map();
+  const classes = new Map(); // id -> "asset/class", whether or not the record is kept
+  const byId = new Map(); // id -> { fixed, expirations: Map(expirationMs -> { first, last }) }
   for (const f of rowsOf(rest, header, what)) {
+    const id = f[col.instrument_id];
     const root = f[col.asset];
-    if (f[col.instrument_class] !== 'F' || !roots.includes(root)) {
-      out.delete(f[col.instrument_id]);
-      continue;
+    const kind = `${root}/${f[col.instrument_class]}`;
+    const knownKind = classes.get(id);
+    if (knownKind !== undefined && knownKind !== kind) {
+      fail('FORMAT', `${what}: instrument id ${id} changes asset or class, ${knownKind} and ${kind}`);
     }
+    classes.set(id, kind);
+    if (f[col.instrument_class] !== 'F' || !roots.includes(root)) continue;
     const symbol = f[col.raw_symbol];
     if (!SYMBOL_PATTERN.test(symbol) || !ROOT_PATTERN.test(root)) fail('FORMAT', `${what}: unsafe symbol or root`);
     const expiration = bigIntField(f[col.expiration], what, 'expiration');
     if (expiration >= UNDEFINED_TS) fail('FORMAT', `${what}: ${symbol} has no expiration`);
     const expirationMs = Number(expiration / NS_PER_MS);
-    const earlier = out.get(f[col.instrument_id]);
-    if (earlier !== undefined && earlier.expirationMs !== expirationMs) {
-      fail('FORMAT', `${what}: instrument id ${f[col.instrument_id]} has two expirations, ` +
-        `${new Date(earlier.expirationMs).toISOString()} and ${new Date(expirationMs).toISOString()}`);
-    }
-    out.set(f[col.instrument_id], {
-      symbol: contractName(symbol, root, expirationMs, what),
+    contractName(symbol, root, expirationMs, what);
+    const tsRecv = col.ts_recv === undefined ? null : bigIntField(f[col.ts_recv], what, 'ts_recv');
+    const fixed = {
       rawSymbol: symbol,
-      instrumentId: f[col.instrument_id],
+      instrumentId: id,
       root,
-      expirationMs,
       tickSize: formatFixed(bigIntField(f[col.min_price_increment], what, 'min_price_increment')),
       pointValue: formatFixed(bigIntField(f[col.unit_of_measure_qty], what, 'unit_of_measure_qty')),
       unitOfMeasure: col.unit_of_measure === undefined ? '' : f[col.unit_of_measure],
       currency: f[col.currency],
-    });
+    };
+    let entry = byId.get(id);
+    if (entry === undefined) {
+      entry = { fixed, expirations: new Map() };
+      byId.set(id, entry);
+    }
+    for (const key of Object.keys(fixed)) {
+      if (entry.fixed[key] !== fixed[key]) {
+        fail('FORMAT', `${what}: instrument id ${id} changes ${key}, ${entry.fixed[key]} and ${fixed[key]}`);
+      }
+    }
+    const seen = entry.expirations.get(expirationMs);
+    if (seen === undefined) entry.expirations.set(expirationMs, { first: tsRecv, last: tsRecv });
+    else if (tsRecv !== null) {
+      if (tsRecv < seen.first) seen.first = tsRecv;
+      if (tsRecv > seen.last) seen.last = tsRecv;
+    }
   }
-  const seen = new Map();
+  const out = new Map();
+  out.expirationChanges = [];
+  for (const [id, { fixed, expirations }] of byId) {
+    const list = [...expirations].map(([ms, t]) => ({ ms, ...t }));
+    if (list.length > 1) {
+      if (list.some((e) => e.first === null)) {
+        fail('FORMAT', `${what}: instrument id ${id} has two expirations and no ts_recv column to order them`);
+      }
+      list.sort((x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : 0));
+      for (let i = 1; i < list.length; i++) {
+        if (list[i].first <= list[i - 1].last) {
+          fail('FORMAT', `${what}: instrument id ${id} has expirations ` +
+            `${new Date(list[i - 1].ms).toISOString()} and ${new Date(list[i].ms).toISOString()} with overlapping ` +
+            'ts_recv ranges, so the latest is not defined');
+        }
+      }
+    }
+    const latest = list[list.length - 1];
+    const symbol = contractName(fixed.rawSymbol, fixed.root, latest.ms, what);
+    for (let i = 1; i < list.length; i++) {
+      out.expirationChanges.push({
+        instrument_id: id,
+        contract: symbol,
+        old_expiration: new Date(list[i - 1].ms).toISOString(),
+        new_expiration: new Date(list[i].ms).toISOString(),
+        changed_at: isoOfNs(list[i].first),
+      });
+    }
+    out.set(id, { symbol, ...fixed, expirationMs: latest.ms });
+  }
+  const names = new Map();
   for (const d of out.values()) {
-    const other = seen.get(d.symbol);
+    const other = names.get(d.symbol);
     if (other !== undefined) {
       fail('FORMAT', `${what}: contract ${d.symbol} maps to two instrument ids: ${describeDef(other)} and ` +
         `${describeDef(d)}`);
     }
-    seen.set(d.symbol, d);
+    names.set(d.symbol, d);
   }
   return out;
 }
@@ -365,6 +417,9 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
       settlements: settlements.length,
       settlements_not_final: settlements.notFinal || 0,
     },
+    expiration_changes: [...(defs.expirationChanges || [])].sort(
+      (a, b) => a.changed_at.localeCompare(b.changed_at) || a.instrument_id.localeCompare(b.instrument_id)
+    ),
     ...(fetch === undefined ? {} : { fetch }),
     files,
   };

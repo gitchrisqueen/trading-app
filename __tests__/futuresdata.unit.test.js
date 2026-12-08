@@ -71,9 +71,37 @@ describe('loadDefinitions', () => {
     );
   });
 
-  test('refuses one instrument id with two expirations', () => {
+  test('one id with two expirations: the latest ts_recv wins, in any file order, and the change is listed', () => {
+    const early = (r) => r.replace(/^0,/, '1000000000,');
+    const moved = DEFS[1].replace(/^0,/, '2000000000,').replace(exp(2025, 11, 19), exp(2025, 11, 20));
+    for (const order of [[early(DEFS[1]), moved], [moved, early(DEFS[1])]]) {
+      const defs = data.loadDefinitions([DEF_HEADER, ...order], ['ES']);
+      expect(defs.get('100')).toMatchObject({ symbol: 'ESZ2025', expirationMs: Date.UTC(2025, 11, 20, 14, 30) });
+      expect(defs.expirationChanges).toEqual([{
+        instrument_id: '100',
+        contract: 'ESZ2025',
+        old_expiration: '2025-12-19T14:30:00.000Z',
+        new_expiration: '2025-12-20T14:30:00.000Z',
+        changed_at: '1970-01-01T00:00:02.000Z',
+      }]);
+    }
+    expect(data.loadDefinitions(DEFS, ['ES']).expirationChanges).toEqual([]);
+  });
+
+  test('refuses expirations it cannot order: no ts_recv column, a shared ts_recv, or a flip back', () => {
     const moved = DEFS[1].replace(exp(2025, 11, 19), exp(2025, 11, 20));
-    expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], moved], ['ES'])).toThrow(/id 100 has two expirations/);
+    const bare = (r) => r.replace(/^0,/, '');
+    const noCol = [DEF_HEADER.replace('ts_recv,', ''), bare(DEFS[1]), bare(moved)];
+    expect(() => data.loadDefinitions(noCol, ['ES'])).toThrow(/id 100 has two expirations and no ts_recv/);
+    expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], moved], ['ES'])).toThrow(/overlapping ts_recv/);
+    const at = (t, r) => r.replace(/^0,/, `${t},`);
+    const flip = [DEF_HEADER, at(1, DEFS[1]), at(2, moved), at(3, DEFS[1])];
+    expect(() => data.loadDefinitions(flip, ['ES'])).toThrow(/overlapping ts_recv/);
+  });
+
+  test('a move that makes the year digit disagree is still refused', () => {
+    const moved = DEFS[1].replace(/^0,/, '5,').replace(exp(2025, 11, 19), exp(2026, 0, 2));
+    expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], moved], ['ES'])).toThrow(/does not agree/);
   });
 
   test.each([
@@ -84,11 +112,23 @@ describe('loadDefinitions', () => {
     expect(() => data.loadDefinitions([DEF_HEADER, row], ['ES'])).toThrow(data.FuturesDataError);
   });
 
-  test('a later record for the same id replaces an earlier one; a later non-outright removes it', () => {
-    const later = DEFS[1].replace(px(0.25), px(0.5));
-    expect(data.loadDefinitions([DEF_HEADER, DEFS[1], later], ['ES']).get('100').tickSize).toBe('0.5');
-    const spread = DEFS[1].replace(',F,', ',S,');
-    expect(data.loadDefinitions([DEF_HEADER, DEFS[1], spread], ['ES']).size).toBe(0);
+  test.each([
+    ['tick size', DEFS[1].replace(px(0.25), px(0.5)), /id 100 changes tickSize, 0.25 and 0.5/],
+    ['unit of measure quantity', DEFS[1].replace(px(50), px(5)), /changes pointValue/],
+    ['unit', DEFS[1].replace(',USD,USD', ',OZT,USD'), /changes unitOfMeasure/],
+    ['currency', DEFS[1].replace(/USD$/, 'EUR'), /changes currency/],
+    ['raw symbol', DEFS[1].replace('ESZ5', 'ESZ25'), /changes rawSymbol/],
+    ['class', DEFS[1].replace(',F,', ',S,'), /changes asset or class, ES\/F and ES\/S/],
+    ['asset', DEFS[1].replace(',ES,F,', ',NQ,F,'), /changes asset or class/],
+  ])('refuses a change of %s in one instrument id, even with a later ts_recv', (name, changed, message) => {
+    const later = changed.replace(/^0,/, '9,');
+    expect(() => data.loadDefinitions([DEF_HEADER, DEFS[1], later], ['ES'])).toThrow(message);
+    expect(() => data.loadDefinitions([DEF_HEADER, later, DEFS[1]], ['ES'])).toThrow(data.FuturesDataError);
+  });
+
+  test('spreads and other roots are left out', () => {
+    const defs = data.loadDefinitions(DEFS, ['ES']);
+    expect([...defs.keys()]).toEqual(['100', '101']);
   });
 
   test('accepts CRLF lines and a definition file without unit_of_measure', () => {
@@ -237,6 +277,30 @@ describe('a raw symbol reused a decade apart (issue #475)', () => {
     for (const k of ['dataset', 'root', 'symbol']) delete bare[k];
     fs.writeFileSync(manifestPath, JSON.stringify(bare));
     expect(() => loadBars({ manifestPath })).toThrow(expect.objectContaining({ code: 'FUTURES_GUARDED' }));
+  });
+});
+
+describe('expiration changes in the written dataset (issue #478)', () => {
+  const at = (t, r) => r.replace(/^0,/, `${t},`);
+  const moved = (r) => r.replace(exp(2025, 11, 19), exp(2025, 11, 20)).replace(exp(2026, 2, 20), exp(2026, 2, 21));
+
+  test('repeated records of one expiration, in any ts_recv order, do not count as a change', () => {
+    const lines = [DEF_HEADER, at(5, DEFS[1]), at(3, DEFS[1]), at(7, DEFS[1]), at(9, DEFS[1])];
+    expect(data.loadDefinitions(lines, ['ES']).expirationChanges).toEqual([]);
+  });
+
+  test('every change reaches the top-level manifest, ordered by time then id; a plain map lists none', () => {
+    const lines = [DEF_HEADER, at(1, DEFS[1]), at(1, DEFS[2]), at(4, moved(DEFS[2])), at(4, moved(DEFS[1]))];
+    const defs = data.loadDefinitions(lines, ['ES']);
+    expect(defs.expirationChanges).toHaveLength(2);
+    const dir = tmp();
+    const top = data.writeDataset({ outDir: dir, defs, bars: new Map(), settlements: [], source: 'fixture' });
+    expect(top.expiration_changes.map((c) => c.instrument_id)).toEqual(['100', '101']);
+    const plain = tmp();
+    const none = data.writeDataset({
+      outDir: plain, defs: new Map(defs), bars: new Map(), settlements: [], source: 'fixture',
+    });
+    expect(none.expiration_changes).toEqual([]);
   });
 });
 
