@@ -22,7 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ID_MAX_LENGTH } = require('./holdout');
-const { loadBars } = require('./barstore');
+const { loadBarsBehindFuturesGuard } = require('./barstore');
 
 const FUTURES_BOUNDARY_MS = Date.UTC(2025, 11, 1);
 const DEFAULT_PREREG_DOC = path.resolve(__dirname, '..', '..', 'docs', 'go-no-go', 'preregistration-futures.md');
@@ -122,7 +122,7 @@ function assertFuturesRead({ from, to, approvalId } = {}, options = {}) {
 /** loadBars behind the guard. Same options as loadBars, plus `approvalId` and `docPath` (tests). */
 function loadFuturesBars({ approvalId, docPath, ...rest } = {}) {
   assertFuturesRead({ from: rest.from, to: rest.to, approvalId }, { docPath });
-  return loadBars(rest);
+  return loadBarsBehindFuturesGuard(rest);
 }
 
 module.exports = {

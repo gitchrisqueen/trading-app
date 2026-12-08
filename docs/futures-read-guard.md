@@ -50,6 +50,32 @@ Every refusal names this page and the pre-registration file in its message.
 A relative `docPath` option (tests only) resolves against the current folder; the default resolves against the module,
 so it does not depend on where the process starts.
 
+## How a futures manifest is recognised (issue #442)
+
+`loadBars` in `src/backtest/barstore.js` refuses a CME futures manifest with code `FUTURES_GUARDED`, before it opens a
+CSV. That covers every reader built on it: `loadHistory` and the `data` option of the historical connector, and
+`loadDatedSeries`. `loadFuturesBars` is the only caller of the unguarded reader, `loadBarsBehindFuturesGuard`, and a test
+fails if any other source file names it or if a new file imports the bar store without being added to the checked list.
+
+A manifest counts as futures when any one of these holds, so a missing field alone does not open the door:
+
+| Mark | Where it comes from |
+|---|---|
+| `dataset` starts with `cme-futures` | written by the converter in each contract's manifest |
+| `format` starts with `cme-futures` | the converter's top-level manifest |
+| `root` is `ES`, `NQ` or `GC` | written by the converter |
+| `symbol` looks like `ESZ5`, `NQH6`, `GCG26` | the contract name, for a manifest written by hand |
+| an `ES`, `NQ` or `GC` folder in the manifest's path | the converter's layout, `<out>/<ROOT>/<SYMBOL>/manifest.json` |
+
+Why four marks: the converter's `dataset` field is the clean signal, but a manifest copied or rebuilt without it keeps
+its contract name and its folder. The BTC manifests (`BTC-PERPETUAL`, `BTC-29MAR24`) carry none of these, so the BTC
+paths read as before. `holdout.js` is untouched.
+
+Limits: the guard is for honest automation, not a security boundary. A manifest renamed to a path and symbol that match
+no mark, and with the `dataset`, `format` and `root` fields removed, reads through `loadBars`. A bars store that was
+already loaded (through `loadFuturesBars`) and then handed to the connector as `options.store` is not re-checked; the
+guard ran when it was loaded.
+
 ## Who issues an id, and how it ends
 
 - An id exists only when the owner (Christopher) approves it in the futures pre-registration, in a reviewed commit that
