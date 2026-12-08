@@ -5,7 +5,7 @@
 /**
  * The roll-gap report of the CME continuous series (issue #539; the CME side of #431). Pure functions: no file or
  * network access, so they run on synthetic fixtures. The CLI is `scripts/data/check-cme-calendar.js --roll-gaps`; the
- * results are in docs/research/cme-calendar-check.md.
+ * method is in docs/research/cme-calendar-check.md (results kept privately, Databento licence).
  *
  * Each roll of `cmecontinuous.js` takes its gap from ONE 1-minute close on each contract, the reference minute (the
  * last minute both contracts have a bar before the new session opens, `backadjust.js`). A thin or stale bar there

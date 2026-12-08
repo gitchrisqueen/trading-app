@@ -30,8 +30,8 @@ never read.
   folder (default `data/cme`).
 - Before any price or download call, the script calls `metadata.get_dataset_range` and refuses a `--to` after the end
   of the data Databento has for a schema (the dataset's `end` when a schema has none). It refuses rather than clamps,
-  so file names stay fixed; the message names the latest `--to` that works. On 2026-12-08 GLBX.MDP3 ended at 2026-12-07
-  19:12 UTC, so `--to 2026-12-08` was priced but refused at download (HTTP 422 `dataset_unavailable_range`).
+  so file names stay fixed; the message names the latest `--to` that works. On 2026-12-08 GLBX.MDP3 ended partway through
+  2026-12-07, so `--to 2026-12-08` was priced but refused at download (HTTP 422 `dataset_unavailable_range`).
   The endpoint and the `start`, `end` and per-schema `schema.<name>.{start,end}` fields come from
   <https://databento.com/docs/api-reference-historical/metadata/metadata-get-dataset-range>, which shows the Python
   client only. The REST path `metadata.get_dataset_range` with a `dataset` query is assumed from the other
@@ -63,7 +63,7 @@ timestamp that is not a plain integer, so a request made with pretty values fail
 - The dataset is written to `<out>.tmp-<pid>` and renamed to `<out>` last. A failure removes the staging folder; after
   a kill or power loss, delete any leftover `<out>.tmp-*` folder by hand.
 - Downloads use Node's `https` module, not the built-in `fetch`, whose body timeout of 300 seconds between chunks
-  ended a 58 MB download with `terminated` while the server was still preparing the next file. Now only the script's
+  ended a large download with `terminated` while the server was still preparing the next file. Now only the script's
   own `DOWNLOAD_TIMEOUT_MS` applies: 30 minutes in total per attempt, not an idle limit, so three attempts can take
   90 minutes. Requests go to `hist.databento.com` with the Basic-auth header. The only other host the script will
   send it to is `api.databento.com`, and only for a batch file URL under `/v0/batch/download/` over https (see
@@ -241,11 +241,11 @@ under "Failure and rerun": after an earlier conversion, move or delete `<out>` (
   `outright_bars_checked`, `outside_life_bars_the_symbology_calls_outright` (bars the definitions drop as outside the
   outright's life on a day the symbology calls the id an outright: counted, not refused, so a wrong expiration shows up
   as a number), and `files`, the sha256 of each symbology file by `<root>/<file name>`.
-- **What a parent job returns (the real files, 2026-12-08, top-level fields only).** The 27 real files, from jobs
-  requested with `stype_in` `parent` and `stype_out` `instrument_id`, all hold `status` 1, `message` "Partially
+- **What a parent job returns (the real files, 2026-12-08, top-level fields only).** The real files, from jobs
+  requested with `stype_in` `parent` and `stype_out` `instrument_id`, hold `status` 1, `message` "Partially
   resolved" and an empty `not_found`. `partial` lists the symbols that resolve for only part of the job's window (a
-  contract listed during the window, or a calendar spread): from a handful per file for ES and NQ to over a thousand
-  for GC. `result` is keyed by raw symbol (not by the parent symbol), each value a list of `{ d0, d1, s }` with `s` the
+  contract listed during the window, or a calendar spread); how many per file is kept privately (Databento licence).
+  `result` is keyed by raw symbol (not by the parent symbol), each value a list of `{ d0, d1, s }` with `s` the
   instrument id, for example (synthetic values) `"ESH0": [{"d0": "2019-01-01", "d1": "2019-02-01", "s": "1111"}]`.
 - **Fails closed on its format.** The parser reads the `symbology.resolve` shape the docs give (the page "Symbology" in
   Databento's standards and conventions, section "Batch support files", and the `symbology.resolve` reference):
@@ -299,8 +299,8 @@ pass.
 - The converter refuses a definition set when a raw symbol does not agree with its root, month code and expiration
   year, or when two instrument ids get the same name (one raw symbol and one expiration year, a real ambiguity). The
   message names both ids, their raw symbols and expirations.
-- **A moved expiration (issue #478).** CME can move one contract's expiration (GC November 2021, `GCX1`, went from
-  18:30 to 17:30 UTC on 2021-11-26, the early close after Thanksgiving). When one `instrument_id` has definition
+- **A moved expiration (issue #478).** CME can move one contract's expiration, for example to an early close; the
+  case found in the data is kept privately (Databento licence). When one `instrument_id` has definition
   records with different expirations, the record with the latest `ts_recv` wins, whatever the file order. Each change
   is printed during conversion (`expiration change: ...`) and listed in the top-level manifest under
   `expiration_changes`: `instrument_id`, `contract`, `old_expiration`, `new_expiration` and `changed_at` (the `ts_recv`
@@ -308,9 +308,8 @@ pass.
   column, a shared `ts_recv`, or a flip back to an earlier value) and any change of tick size, unit of measure
   quantity, unit or currency inside one version (below): those would mean the data is not what the code assumes.
 - **Reused instrument ids (issue #483).** CME gives an `instrument_id` to a new instrument once the old one has
-  expired. In the GC definitions, 423 ids stood for more than one instrument over time, 10 of them an outright at some
-  point: id 12709 was the outright `GCN1` until it expired on 2021-07-28 and the spread `GCM2-GSPU114` from
-  2021-08-26. So an id names one instrument only during that instrument's life. The converter models this as one
+  expired, so in the definitions one id can stand for an outright and, later, a spread (the cases found and their
+  counts are kept privately, Databento licence). So an id names one instrument only during that instrument's life. The converter models this as one
   timeline of versions per id:
   - A version is one identity: `raw_symbol`, `instrument_class` and `asset`. It starts at the first `ts_recv` of its
     records. Records may come in any file order. Inside a version, the moved-expiration rule above holds and every
