@@ -210,6 +210,67 @@ class BarSeries extends Map {
     }
 
     /**
+     * The newest `count` bars at or before `now` that `keep` accepts, oldest first (issue #514): the last `count`
+     * entries of `rangeValues(-Infinity, now, now).filter(keep)`, found by walking back from `now`, so a reader of
+     * the newest closed bars does not copy the whole series. Regular series only.
+     * @param {number} now
+     * @param {number} count
+     * @param {function(Object): boolean} keep
+     * @returns {Array<Object>}
+     */
+    lastWhere(now, count, keep) {
+        const keys = this._keys;
+        const out = [];
+        for (let i = upperBound(keys, now) - 1; i >= 0 && out.length < count; i--) {
+            const bar = super.get(keys[i]);
+            if (keep(bar)) {
+                out.push(bar);
+            }
+        }
+        return out.reverse();
+    }
+
+    /**
+     * The bars after `after` and at or before `now` that `keep` accepts, oldest first (issue #514): the entries of
+     * `rangeValues(-Infinity, now, now)` whose time is above `after`, filtered by `keep`, found by a binary search
+     * for `after`. Regular series only.
+     * @param {number} after
+     * @param {number} now
+     * @param {function(Object): boolean} keep
+     * @returns {Array<Object>}
+     */
+    afterWhere(after, now, keep) {
+        const keys = this._keys;
+        const out = [];
+        for (let i = upperBound(keys, after); i < keys.length && keys[i] <= now; i++) {
+            const bar = super.get(keys[i]);
+            if (keep(bar)) {
+                out.push(bar);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The first bar after `after` and at or before `now` that `keep` accepts, or null (issue #514): the first entry
+     * of `afterWhere(after, now, keep)`, without reading the bars past it. Regular series only.
+     * @param {number} after
+     * @param {number} now
+     * @param {function(Object): boolean} keep
+     * @returns {?Object}
+     */
+    firstAfter(after, now, keep) {
+        const keys = this._keys;
+        for (let i = upperBound(keys, after); i < keys.length && keys[i] <= now; i++) {
+            const bar = super.get(keys[i]);
+            if (keep(bar)) {
+                return bar;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Touch count of `zone` over `range(zone's last bar time, to, now)`, extended from the last call when the
      * bars it already counted are unchanged.
      * @param {Array<Object>} zone

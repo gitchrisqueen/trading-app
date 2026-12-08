@@ -51,17 +51,23 @@ function demandProximal(zone) {
  * Which way price left the zone: the first exciting bar after the zone's last base bar, 'up' when it closed above
  * its open, 'down' when below, or null when there is no such bar (the base is still forming).
  * @param {Array<Object>} zone
- * @param {Array<Object>} bars - bars of the zone's timeframe, any order
+ * @param {Array<Object>|function(number, function(Object): boolean): ?Object} bars - bars of the zone's timeframe,
+ *        any order; or a reader that gives the bar of least time after the time given that the test accepts, or null
+ *        (issue #514: TradingLogic searches its sorted bar series instead of copying every bar)
  * @param {number} [fraction] - exciting body fraction
  * @returns {string|null}
  */
 function legOutDirection(zone, bars, fraction = DEFAULT_PARAMS.excitingBodyFraction) {
     let lastTime = zone[zone.length - 1].time;
     let first = null;
-    for (const bar of bars || []) {
-        if (bar.time > lastTime && (first === null || bar.time < first.time) &&
-            candles.isExcitingBar(bar, fraction)) {
-            first = bar;
+    if (typeof bars === 'function') {
+        first = bars(lastTime, (bar) => candles.isExcitingBar(bar, fraction));
+    } else {
+        for (const bar of bars || []) {
+            if (bar.time > lastTime && (first === null || bar.time < first.time) &&
+                candles.isExcitingBar(bar, fraction)) {
+                first = bar;
+            }
         }
     }
     if (first === null || first.close === first.open) {
@@ -198,7 +204,8 @@ function placeOnCurve(supply, demand, price, divisions = DEFAULT_PARAMS.curveDiv
  * @param {{supply: Map, demand: Map, freshsupply: Map, freshdemand: Map}} zoneMaps - HTF zone maps
  * @param {number} price
  * @param {Object} [params] - `contextRules`, `curveDivisions` and `excitingBodyFraction`
- * @param {Array<Object>} [bars] - HTF bars, used by 'spec' to read each zone's leg-out
+ * @param {Array<Object>|function} [bars] - HTF bars, used by 'spec' to read each zone's leg-out, or a reader of the
+ *        first matching bar after a time (`legOutDirection`)
  * @returns {{placement: string, htfReward: (number|undefined), htfRisk: (number|undefined)}}
  */
 function determine(zoneMaps, price, params = DEFAULT_PARAMS, bars) {

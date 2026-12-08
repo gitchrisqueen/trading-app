@@ -194,6 +194,10 @@ class SimBroker extends iDataConnector {
         this.maxDeliveries = options.maxDeliveries !== undefined ? options.maxDeliveries : 10000;
 
         this._orders = new Map();          // order_id -> order (open and closed)
+        // order_id -> order, open or untriggered only, in placement order (issue #514). An order leaves it when it
+        // fills or is cancelled and never comes back, so a loop over the active orders reads this, not every order
+        // ever placed, and meets them in the same order.
+        this._active = new Map();
         this._orderSeq = 0;
         this._positions = new Map();       // instrument -> {size (signed: USD inverse, base units linear), avgPrice}
         this._marks = new Map();           // instrument -> last bar close
@@ -366,7 +370,7 @@ class SimBroker extends iDataConnector {
 
     async getOpenOrders(instrument) {
         const result = [];
-        for (const o of this._orders.values()) {
+        for (const o of this._active.values()) {
             if (o.instrument_name === instrument && this._isResting(o)) {
                 result.push(this._snapshot(o));
             }
@@ -430,6 +434,7 @@ class SimBroker extends iDataConnector {
             o._sameBarLeg = fills.get(uid);
         }
         this._orders.set(o.order_id, o);
+        this._active.set(o.order_id, o);
 
         if (ro && kind.type === 'limit') {
             // A reduce-only limit can never exceed the open position (Deribit clamps it, or cancels it when
@@ -441,7 +446,7 @@ class SimBroker extends iDataConnector {
 
     /** Cancel every resting order with the label. Resolves true, also when nothing matched. */
     async cancelByLabel(label) {
-        for (const o of this._orders.values()) {
+        for (const o of this._active.values()) {
             if (o.label === label && this._isActive(o)) {
                 this._setState(o, 'cancelled');
                 o.cancel_reason = 'user_request';
@@ -504,7 +509,8 @@ class SimBroker extends iDataConnector {
         this._clock = bar.time;
         this._entryFills.set(instrument, new Map());
         this._openedThisBar.delete(instrument);
-        for (const o of this._orders.values()) {
+        // Only an active order's same-bar leg is ever read (_runSameBarLegs), so only active orders are reset
+        for (const o of this._active.values()) {
             if (o.instrument_name === instrument) {
                 // A same-bar leg check not run by flushUpdates before this bar is dropped, never run late
                 o._sameBarLeg = null;
@@ -514,7 +520,7 @@ class SimBroker extends iDataConnector {
         this._applyFunding(bar, instrument);
 
         const candidates = [];
-        for (const o of this._orders.values()) {
+        for (const o of this._active.values()) {
             if (o.instrument_name === instrument && this._isActive(o) &&
                 (o._placedAfter === null || bar.time > o._placedAfter)) {
                 candidates.push(o);
@@ -878,7 +884,7 @@ class SimBroker extends iDataConnector {
         }
 
         // Resting reduce-only limits shrink with the position, and are cancelled when it is gone
-        for (const other of this._orders.values()) {
+        for (const other of this._active.values()) {
             if (other !== o && other.instrument_name === instrument && other.reduce_only &&
                 other.order_type === 'limit' && this._isActive(other)) {
                 this._clampReduceOnly(other, updates);
@@ -975,7 +981,7 @@ class SimBroker extends iDataConnector {
         const fills = [];
         for (const [instrument, bar] of this._lastBar.entries()) {
             const legs = [];
-            for (const o of this._orders.values()) {
+            for (const o of this._active.values()) {
                 if (o.instrument_name === instrument && o._sameBarLeg && this._isActive(o)) {
                     legs.push(o);
                 }
@@ -1103,6 +1109,9 @@ class SimBroker extends iDataConnector {
     _setState(o, state) {
         o.order_state = state;
         o.last_update_timestamp = this._clock;
+        if (!this._isActive(o)) {
+            this._active.delete(o.order_id);
+        }
     }
 
     /** Public copy of an order, without internal fields. */

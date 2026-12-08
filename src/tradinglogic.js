@@ -1547,8 +1547,13 @@ class TradingLogic {
         // bar after the base, which is what the bars would give. The newest zone was found again by the update just
         // before this (determineByTimeFrame runs after assessTimeFrame), and an older zone was last found when a newer
         // zone already followed its leg-out, so that leg-out bar was final. The old leg-out bars may be evicted.
-        let htfBars = !this.usesBoundedBars() && this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0 ?
-            this.getBars(this.HTF) : [];
+        let htfBars = [];
+        if (!this.usesBoundedBars() && this.barMap.has(this.HTF) && this.barMap.get(this.HTF).size > 0) {
+            let series = this.regularSeries(this.HTF);
+            let now = this.clock.now();
+            // A sorted series finds each zone's leg-out bar by a search, not a copy of every bar (issue #514)
+            htfBars = series === null ? this.getBars(this.HTF) : (after, test) => series.firstAfter(after, now, test);
+        }
         let placed = curve.determine(zoneMaps, price, this.params, htfBars);
         if (placed.htfReward !== undefined) {
             this.htfReward = placed.htfReward;
@@ -1632,11 +1637,20 @@ class TradingLogic {
         let pivotSize = trend.getPivotSize(tlUtils.getTimeFrameInMinutes(this.HTF),
             tlUtils.getTimeFrameInMinutes(this.ITF));
         // Find 2 pivot highs and 2 pivot lows
-        let allBars = this.getBars(this.ITF);
-        let found = trend.determine(allBars, this.params, pivotSize);
-        if (this.usesBoundedBars() && allBars.length > 0) {
-            // The bars the next call can read start here (issue #134)
-            this.trendRetainFrom = allBars[trend.specRetainFromIndex(allBars, this.params)].time;
+        let series = this.params.contextRules === 'spec' && !this.usesBoundedBars() ? this.regularSeries(this.ITF) :
+            null;
+        let found;
+        if (series !== null) {
+            // Unbounded bar maps (`scoreMode: 'ota'`): the same trend from the newest bars only (issue #514)
+            let now = this.clock.now();
+            found = trend.determineSpecFromTail((count) => series.tail(now, count), this.params);
+        } else {
+            let allBars = this.getBars(this.ITF);
+            found = trend.determine(allBars, this.params, pivotSize);
+            if (this.usesBoundedBars() && allBars.length > 0) {
+                // The bars the next call can read start here (issue #134)
+                this.trendRetainFrom = allBars[trend.specRetainFromIndex(allBars, this.params)].time;
+            }
         }
 
         // If we have 2 pivot highs and 2 pivot lows access the trend ('legacy' keeps the previous trend otherwise;
@@ -1684,17 +1698,27 @@ class TradingLogic {
      * @returns {{tick: number, atr: number, barsAfterLegOut: Array<Object>, orderTypes: Object}}
      */
     getExitMarket(zone, timeframe) {
-        let closed = this.getClosedBars(timeframe);
         let baseEnd = zone[zone.length - 1].time;
-        let afterBase = closed.filter((bar) => bar.time > baseEnd);
+        let now = this.clock.now();
+        let afterLegOut;
+        let getAfter = (after, at) => this.getClosedBarsAfter(timeframe, after, at);
+        // Only the ATR's tail is read here, not every closed bar (issue #514). The bars after the leg-out are read
+        // only by a confirmation entry (exits.applySpecPlan), so they are collected when first asked for, once. Every
+        // reader asks in the same synchronous call as this one (getTradeOrder), before any bar is added.
         let result = {
             tick: this.getTickSize(),
-            atr: candles.getAtr(closed, this.params.atrPeriod, this.params.atrSmoothing),
-            barsAfterLegOut: afterBase.slice(1),
+            atr: this.getClosedAtr(timeframe),
+            get barsAfterLegOut() {
+                if (afterLegOut === undefined) {
+                    afterLegOut = getAfter(baseEnd, now).slice(1);
+                }
+                return afterLegOut;
+            },
             orderTypes: this._DataConnector.getOrderTypes()
         };
         if (this.usesBoundedBars()) {
             // The bars after an old zone's leg-out may be evicted: the zone's confirmation tracker answers instead
+            let closed = this.getClosedBars(timeframe);
             result.confirmEntry = (direction, proximal, distal) =>
                 this.confirmEntry(zone, timeframe, closed, direction, proximal, distal);
         }
@@ -1823,6 +1847,62 @@ class TradingLogic {
         let now = this.clock.now();
         return this.getBars(timeframe).filter((bar) => tlUtils.getBarCloseTime(timeframe, bar.time) <= now)
             .sort((a, b) => a.time - b.time);
+    }
+
+    /**
+     * The regular BarSeries of the timeframe with at least one bar, or null (a plain Map, an irregular or empty
+     * series). Only such a series answers the closed-bar reads below without a copy of every bar. @private
+     */
+    regularSeries(timeframe) {
+        let series = this.barMap.get(timeframe);
+        return series instanceof BarSeries && series.isRegular() && series.size > 0 ? series : null;
+    }
+
+    /**
+     * `getClosedBars(timeframe).slice(-count)` (issue #514): the newest `count` closed bars, oldest first, read by
+     * walking back from now instead of copying every bar held. `count` is a whole number of 1 or more.
+     * @param timeframe
+     * @param {number} count
+     * @returns {Array<Object>}
+     */
+    getClosedBarsTail(timeframe, count) {
+        let series = this.regularSeries(timeframe);
+        if (series === null) {
+            return this.getClosedBars(timeframe).slice(-count);
+        }
+        let now = this.clock.now();
+        return series.lastWhere(now, count, (bar) => tlUtils.getBarCloseTime(timeframe, bar.time) <= now);
+    }
+
+    /**
+     * `getClosedBars(timeframe).filter((bar) => bar.time > after)` (issue #514), found by a binary search for
+     * `after` instead of copying every bar held.
+     * @param timeframe
+     * @param {number} after
+     * @param {number} [now] - the clock's now, read by the caller (default: read here); a plain Map or an irregular
+     *        series reads the clock itself
+     * @returns {Array<Object>}
+     */
+    getClosedBarsAfter(timeframe, after, now = this.clock.now()) {
+        let series = this.regularSeries(timeframe);
+        if (series === null) {
+            return this.getClosedBars(timeframe).filter((bar) => bar.time > after);
+        }
+        return series.afterWhere(after, now, (bar) => tlUtils.getBarCloseTime(timeframe, bar.time) <= now);
+    }
+
+    /**
+     * `candles.getAtr(getClosedBars(timeframe), atrPeriod, atrSmoothing)` (issue #514). The ATR reads the newest
+     * `atrPeriod` bars and the close before them, so a whole-number period reads only that tail; any other period
+     * reads every closed bar, as before.
+     * @param timeframe
+     * @returns {number}
+     */
+    getClosedAtr(timeframe) {
+        let period = this.params.atrPeriod;
+        let bars = Number.isInteger(period) && period >= 1 ? this.getClosedBarsTail(timeframe, period + 1) :
+            this.getClosedBars(timeframe);
+        return candles.getAtr(bars, period, this.params.atrSmoothing);
     }
 
     /**
