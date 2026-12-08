@@ -49,8 +49,9 @@ Backtest only: nothing places an order or talks to an exchange.
    sha256 of every file it read (`data.files`).
 3. **Reconciles the calendar.** The trade dates with bars, for every session wholly inside the load range, must pass
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
-   unlisted short session, stops the run (pre-registration section 2). The table is still rule-derived and unverified
-   (#435, #456).
+   unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
+   trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
+   The table is still rule-derived and unverified (#435, #456).
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last

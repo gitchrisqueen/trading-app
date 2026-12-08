@@ -259,6 +259,13 @@ describe('the data a run reads', () => {
             .toThrow(/does not reconcile.*2023-11-14/);
     });
 
+    test('data that ends early inside the range stops the run too', () => {
+        const late = writeCmeScenario(path.join(dir, 'late'), {skipDates: ['2024-01-08', '2024-01-09']});
+        expect(() => futuresRun.loadSeries(Object.assign(range(), {dataset: late.dataset})))
+            .toThrow(expect.objectContaining({code: 'CALENDAR', message: expect.stringMatching(
+                /no bars and not in the table on 2024-01-08, 2024-01-09/)}));
+    });
+
     test('a contract manifest that differs from the dataset manifest is refused', () => {
         const bad = writeCmeScenario(path.join(dir, 'bad'));
         fs.appendFileSync(path.join(bad.dataset, 'ES', 'ESH4', 'manifest.json'), ' ');

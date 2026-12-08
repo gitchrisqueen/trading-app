@@ -188,6 +188,25 @@ function completeSessions(sessions, from, to) {
 }
 
 /**
+ * Weekdays whose whole session lies in [from, to) with no bars and no calendar-table entry. `reconcile` checks the
+ * days between the first and the last trade date with bars; this also covers the days before and after them, so data
+ * that starts late or ends early inside the range is refused too.
+ */
+function missingWeekdays(sessions, table, from, to) {
+    const seen = new Set(sessions.map((s) => s.tradeDate));
+    const listed = new Set(table.map((e) => e.date));
+    const out = [];
+    for (let ms = Math.floor(from / DAY_MS) * DAY_MS; ms < to; ms += DAY_MS) {
+        const date = isoDate(ms);
+        const dow = new Date(ms).getUTCDay();
+        if (dow === 0 || dow === 6 || seen.has(date) || listed.has(date)) continue;
+        const b = sessionBounds(date);
+        if (b.openMs >= from && b.closeMs <= to) out.push(date);
+    }
+    return out;
+}
+
+/**
  * Load the range through the guard, check the calendar, schedule the held contract, build the series and cut its
  * offset to whole ticks. `rollOpens` holds the prices each roll is booked at: the new contract's first open at or
  * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
@@ -205,13 +224,18 @@ function loadSeries({dataset, root, from, to}) {
                 close: store.close[i], volume: store.volume[i], symbol: c.symbol});
         }
         if (rows.length) minuteBars[c.symbol] = rows;
-        all.push(...rows);
+        // One push per row: a spread of a contract's rows would pass more arguments than a call takes
+        for (const r of rows) all.push(r);
     }
     const sessions = observedSessions(all);
     if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
-    const years = sessions.map((s) => Number(s.tradeDate.slice(0, 4)));
-    assertReconciled(reconcile(completeSessions(sessions, from, to), expectedDayTable(Math.min(...years),
-        Math.max(...years))));
+    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear());
+    assertReconciled(reconcile(completeSessions(sessions, from, to), table));
+    const missing = missingWeekdays(sessions, table, from, to);
+    if (missing.length) {
+        throw new FuturesRunError(`CME calendar does not reconcile with the data: no bars and not in the table ` +
+            `on ${missing.join(', ')} (before the first or after the last trade date with bars)`, 'CALENDAR');
+    }
     const volumes = {};
     for (const b of all) {
         const date = tradeDate(b.time);
