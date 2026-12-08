@@ -96,6 +96,16 @@ describe('any disagreement refuses the conversion', () => {
     );
   });
 
+  test('a bar dropped as outside the outright life is counted when the symbology calls its id an outright', () => {
+    const late = at(ns(2021, 6, 29, 14), 500); // 2021-07-29: after GCN1 expired, before the spread version starts
+    const acc = convert({ ...AGREE, GCN1: [entry('2021-05-01', '2021-08-01', '500')] }, [...BARS, late]);
+    expect(acc.droppedBy.outside_life).toBe(1);
+    expect(acc.outsideLifeInSymbology).toBe(1);
+    expect(acc.crossChecked).toBe(3);
+    const none = convert({ ...AGREE, GCN1: [entry('2021-05-01', '2021-07-29', '500')] }, [...BARS, late]);
+    expect(none.outsideLifeInSymbology).toBeUndefined();
+  });
+
   test('a bar the definitions drop, which the symbology calls an outright of a wanted root, is refused', () => {
     const lost = { ...AGREE, GCV1: [entry('2021-05-01', '2021-09-01', '999')] };
     expect(() => convert(lost, [...BARS, at(ns(2021, 5, 2, 14), 999)])).toThrow(
@@ -148,6 +158,14 @@ describe('parseSymbology fails closed', () => {
     expect(parsed.lookup('777', Date.UTC(2021, 5, 1))).toBeUndefined();
     expect(parsed).toMatchObject({ idCount: 2, entryCount: 2 });
     expect(parsed.sha256).toBe(require('crypto').createHash('sha256').update(text).digest('hex'));
+  });
+
+  test('a long entry still clashes with a later entry that is not its neighbour', () => {
+    const text = doc({
+      GCN1: [entry('2021-05-01', '2021-05-11', '500'), entry('2021-05-03', '2021-05-04', '500')],
+      GCQ1: [entry('2021-05-06', '2021-05-07', '500')],
+    });
+    expect(() => parseSymbology(text)).toThrow(/instrument id 500 maps to GCN1 and GCQ1 on 2021-05-06/);
   });
 
   test('two entries that name the same symbol may overlap', () => {

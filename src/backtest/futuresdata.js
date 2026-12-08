@@ -336,6 +336,12 @@ function versionAt(timeline, at) {
  */
 const alive = (v, from, to) => (v.activation === null || v.activation <= to) && from <= v.expirationNs;
 
+/** True when the symbology names the id an outright of a wanted root on the UTC day of `ts` (ns). */
+function symbologyOutright(symbology, roots, id, ts) {
+  const raw = symbology.lookup(id, Number(ts / NS_PER_MS));
+  return raw !== undefined && roots.includes(outrightRootOf(raw));
+}
+
 /** One bar against the symbology (see addBars): true when an outright bar agrees, false for a dropped bar. */
 function crossCheck(symbology, roots, id, ms, def, reason) {
   const day = isoDay(ms);
@@ -371,7 +377,10 @@ function crossCheck(symbology, roots, id, ms, def, reason) {
  * every bar kept as an outright must have the same raw symbol in the symbology on its UTC day, or the conversion is
  * refused naming the id, the day and both symbols (also when the symbology has no entry for that day). A bar dropped
  * as unknown_instrument or not_outright is refused when the symbology names its id an outright of a wanted root on
- * that day, because the bar would be lost. Bars checked are counted in acc.crossChecked.
+ * that day, because the bar would be lost. A bar dropped as outside_life is not refused (the definitions' expiration
+ * and activation are the rule for a life, issue #483), but it is counted in acc.outsideLifeInSymbology when the
+ * symbology says its id is an outright of a wanted root that day, so a reader can see both sides. Bars checked are
+ * counted in acc.crossChecked.
  */
 function addBars(lines, defs, acc, symbology) {
   const what = 'ohlcv-1m';
@@ -389,6 +398,10 @@ function addBars(lines, defs, acc, symbology) {
     if (reason !== null) {
       if (symbology && (reason === 'unknown_instrument' || reason === 'not_outright')) {
         crossCheck(symbology, defs.roots, f[col.instrument_id], Number(ts / NS_PER_MS), null, reason);
+      }
+      const lifeCheck = symbology && reason === 'outside_life';
+      if (lifeCheck && symbologyOutright(symbology, defs.roots, f[col.instrument_id], ts)) {
+        acc.outsideLifeInSymbology = (acc.outsideLifeInSymbology || 0) + 1;
       }
       acc.dropped++;
       acc.droppedBy[reason]++;
@@ -584,6 +597,7 @@ function writeInto(dir, { defs, bars, settlements, source, fetch }) {
       status: 'passed',
       source: 'batch symbology.json, mapping instrument_id to raw_symbol by date, independent of the definitions',
       outright_bars_checked: bars.crossChecked || 0,
+      outside_life_bars_the_symbology_calls_outright: bars.outsideLifeInSymbology || 0,
       files: bars.symbologyFiles,
     },
     ...(fetch === undefined ? {} : { fetch }),

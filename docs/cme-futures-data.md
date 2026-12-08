@@ -167,7 +167,7 @@ Per `ohlcv-1m` request the script does this, and each step is safe to run again:
    expect to `--resume` after any stop.
 3. **List files** (`batch.list_files`) and take the one file whose name ends `.<schema>.csv`, here `.ohlcv-1m.csv`.
    Any other count, none or two or more, stops the run before a download. The other files in the list are ignored and
-   not saved by a fetch (a later `--symbology-only` saves `symbology.json`, see "Symbology cross-check" below). What the real list holds is under "What the
+   not saved by a fetch (a later `--symbology-only` saves `<prefix>.symbology.json`, see "Symbology cross-check" below). What the real list holds is under "What the
    first real run showed" below.
 4. **Download** the data file from the URL the list gives, to `<file>.part`, check its size against the list (a
    missing size is an error, and a body longer than the size is cut off) and, when the list gives `sha256:<hex>`, its
@@ -214,9 +214,10 @@ node scripts/data/fetch-databento-futures.js --symbology-only --from <date> --to
 node scripts/data/fetch-databento-futures.js --convert-only   --from <date> --to <date> --roots <list> [--out <dir>]
 ```
 
-Give the same `--from`, `--to`, `--roots` and `--out` as the fetch. `--symbology-only` needs the key (to list and
-download the job's files) but not `--max-cost-usd`, and it cannot be combined with `--price-only`, `--convert-only`,
-`--resume` or `--no-batch`.
+Give the same `--from`, `--to`, `--roots` and `--out` as the fetch. `--symbology-only` needs `DATABENTO_API_KEY`
+exported (to list and download the job's files) but not `--max-cost-usd`, and it cannot be combined with `--price-only`,
+`--convert-only`, `--resume` or `--no-batch`. `--convert-only` needs no key, but `<out>` must be empty or missing, as
+under "Failure and rerun": after an earlier conversion, move or delete `<out>` (and any `<out>.tmp-*` beside it) first.
 
 - **No new spend.** It never submits a job, never prices anything and never opens the spend ledger. Each file comes from
   the job id saved in `<out>.raw/jobs.json`; a finished job's files can be downloaded again for 30 days at no charge
@@ -237,13 +238,25 @@ download the job's files) but not `--max-cost-usd`, and it cannot be combined wi
 - **Scope.** `definition` and `statistics` were streamed, not batched, so they have no symbology. The check covers the
   `ohlcv-1m` bars only. Settlements are not cross-checked.
 - **Manifest.** `symbology_cross_check` in the top-level manifest: `status` (`passed` or `not-run`),
-  `outright_bars_checked`, and `files`, the sha256 of each symbology file by `<root>/<file name>`.
+  `outright_bars_checked`, `outside_life_bars_the_symbology_calls_outright` (bars the definitions drop as outside the
+  outright's life on a day the symbology calls the id an outright: counted, not refused, so a wrong expiration shows up
+  as a number), and `files`, the sha256 of each symbology file by `<root>/<file name>`.
 - **Fails closed on its format.** The parser reads the `symbology.resolve` shape the docs give (the page "Symbology" in
   Databento's standards and conventions, section "Batch support files", and the `symbology.resolve` reference):
   `result` of `{ d0, d1, s }` entries, with `status` 0 and `message` OK, empty `partial` and `not_found`. It accepts
   `stype_out` of `instrument_id` (keys are raw symbols) or `raw_symbol` (keys are ids) and refuses anything else, a
   parent-symbol key such as `ES.FUT`, a bad date, or two raw symbols for one id on one day. `symbology.csv` is never
   read: its columns are not documented.
+
+**If the cross-check refuses a file, or you must convert without it.** Move every `<out>.raw/<root>/*.symbology.json`
+to a folder outside `<out>.raw` (moving only some of them is refused), delete `<out>` and any `<out>.tmp-*`, and run
+`--convert-only` again. The manifest then shows `symbology_cross_check.status: not-run`. Skipping the check is allowed
+but leaves the id mapping with one source; say so in whatever uses the dataset. To download a file again, delete it and
+run `--symbology-only` again (a file already saved is kept, not re-checked against the listing; a `.part` file left by a
+kill is overwritten).
+
+**Rollback.** The change adds no ledger or `jobs.json` entry and bills nothing. To undo it for a dataset, do the steps
+above (the dataset is rebuilt without the check, with the same bars). To undo it in the code, revert the PR.
 
 **Verify at the first real run** (the docs do not confirm them): that the file's `d1` is exclusive (the docs sample
 chains one entry's `d1` to the next `d0`, and the parser reads `[d0, d1)`); what a job requested with `stype_in=parent`

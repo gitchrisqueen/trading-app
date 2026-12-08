@@ -103,8 +103,10 @@ function parseSymbology(text, what = 'symbology') {
   for (const [id, list] of byId) {
     list.sort((a, b) => a.from - b.from);
     for (let i = 1; i < list.length; i++) {
-      if (list[i].from < list[i - 1].to && list[i].raw !== list[i - 1].raw) {
-        refuse(what, `instrument id ${id} maps to ${list[i - 1].raw} and ${list[i].raw} on ${isoDay(list[i].from)}`);
+      // Against every earlier entry, not only the previous one: a long entry can still cover a later short one.
+      const clash = list.slice(0, i).find((e) => list[i].from < e.to && e.raw !== list[i].raw);
+      if (clash !== undefined) {
+        refuse(what, `instrument id ${id} maps to ${clash.raw} and ${list[i].raw} on ${isoDay(list[i].from)}`);
       }
     }
   }
