@@ -630,7 +630,8 @@ describe('the record the holdout gate reads: verdicts and provenance (issue #525
             const out = fields(result());
             expect(out.verdicts).toEqual({pooled: 'pass', a8: 'pass', decides: 'pass'});
             expect(out.provenance).toEqual({commit: HEAD, tree_clean: true, dirty_count: 0,
-                frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: DATA,
+                frozen_commit: 'f'.repeat(40), freeze_error: null, node_version: process.version,
+                dataset_manifest_sha256: DATA,
                 dataset_manifest_note: null, config_sha256: configs,
                 config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, true])), trial_code: [],
                 ledger_sha256: null, ledger_n: null, cells: []});

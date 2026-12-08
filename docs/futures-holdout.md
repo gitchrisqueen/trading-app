@@ -109,6 +109,12 @@ score record, before the guard call, so a refusal leaves no access-log line and 
    It reads no holdout bar and runs before the guard call, so a refusal here, too, leaves no access-log line, no
    record and no lock.
 
+The Node version is checked before all of them (issue #537). The score records the version it ran on
+(`provenance.node_version`, `process.version`); the gate refuses with `SCORE_NODE_MISMATCH`, naming both versions,
+when this run's `process.version` differs, so a version change is reported as one and not as a float difference in
+the recompute. A record with no recorded version is refused as `SCORE_INVALID`. Run the score and the holdout read on
+the same host with the same Node. A refusal here leaves no access-log line, no record and no lock.
+
 The recompute takes about as long, and as much memory, as the score command did, and it runs inside the
 command's time cap (see "Running it"). The walk-forward folders, doubled-cost outputs and logs the score read must
 still be on the host, at the paths the record names, unchanged: `walkforward/` and `fsd-logs/` are ignored by git, so
@@ -230,7 +236,8 @@ writes the run folders, the figures, the result and the printout.
 | `TREE_DIRTY` | A modified or untracked file other than `eval/futures-access.jsonl` and `eval/futures-holdout/` |
 | `NOT_AT_FREEZE`, `CODE_CHANGED` | HEAD does not descend from the frozen commit, or a path outside the allowed ones changed since it |
 | `BAD_SETS`, `CONFIG_NOT_FROZEN`, `MANIFEST_NOT_FROZEN`, `DATA_TOO_SHORT` | The sets file, a config or the dataset manifest is not the frozen one, or the data starts after a cell's warm-up |
-| `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one git does not track (or under `eval/futures-holdout/` or outside the repository), or one that is not a futures score with `verdicts` and `provenance` (written before #525); also a record whose `provenance.cells` is missing (written before #529), does not name each of the six cells once, names a path that is absolute or contains `..`, or a `config12` that is not 12 hex digits |
+| `SCORE_MISSING`, `SCORE_NOT_COMMITTED`, `SCORE_INVALID` | No `--score`, a file that cannot be read, one git does not track (or under `eval/futures-holdout/` or outside the repository), or one that is not a futures score with `verdicts` and `provenance` (written before #525), or that records no `provenance.node_version` (written before #537); also a record whose `provenance.cells` is missing (written before #529), does not name each of the six cells once, names a path that is absolute or contains `..`, or a `config12` that is not 12 hex digits |
+| `SCORE_NODE_MISMATCH` | The score ran on another Node version than this run; the message names both. Run the holdout read on the Node the score ran on, or score again there |
 | `SCORE_FAILED`, `SCORE_A8_FAILED` | The pooled out-of-sample result, or A8 for an instrument, did not pass: the holdout stays unread (section 7 item 1) |
 | `SCORE_COMMIT_MISMATCH`, `SCORE_MANIFEST_MISMATCH`, `SCORE_CONFIG_MISMATCH` | The score record names another frozen commit, a dirty tree or a commit whose code differs from HEAD (for the score or for any trial it read, or a trial on a dirty tree); another dataset manifest; or another config sha256, or a walk-forward not run from its config |
 | `SCORE_LEDGER_CHANGED` | The trial ledger at HEAD does not verify, or is not the ledger the score read: score again |

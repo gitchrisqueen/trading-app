@@ -256,6 +256,8 @@ describe('the out-of-sample gate (issue #525): refused before the guard call, no
         ['the pooled criteria pass but A8 fails (NQ)', 'SCORE_A8_FAILED', {status: 'fail', passes: false,
             failed: ['A8'], a8: NQ_FAILS, pooled: {failed: ['A8']}, verdicts: {a8: 'fail', decides: 'fail'}}],
         ['another frozen commit', 'SCORE_COMMIT_MISMATCH', {provenance: {frozen_commit: 'e'.repeat(40)}}],
+        ['the score ran on another Node version (#537)', 'SCORE_NODE_MISMATCH', {provenance: {node_version: 'v0.0.1'}}],
+        ['the score records no Node version (#537)', 'SCORE_INVALID', {provenance: {node_version: null}}],
         ['another dataset manifest', 'SCORE_MANIFEST_MISMATCH',
             {provenance: {dataset_manifest_sha256: 'e'.repeat(64)}}],
         ['another config hash (gc-hourly)', 'SCORE_CONFIG_MISMATCH', {provenance: {config_sha256: {'es-daily': 'x'}}}],

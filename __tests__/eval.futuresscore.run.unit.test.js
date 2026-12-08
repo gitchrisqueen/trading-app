@@ -253,7 +253,8 @@ describe('six cells read from a walk-forward folder and its doubled-cost re-run'
             expect(written.verdicts).toEqual({pooled: 'fail', a8, decides: 'fail'});
             // The fixture's walk-forward config is not one of these six files, so none is bound to it
             expect(written.provenance).toEqual({commit: 'c'.repeat(40), tree_clean: true, dirty_count: 0,
-                frozen_commit: 'f'.repeat(40), freeze_error: null, dataset_manifest_sha256: data,
+                frozen_commit: 'f'.repeat(40), freeze_error: null, node_version: process.version,
+                dataset_manifest_sha256: data,
                 dataset_manifest_note: null, config_sha256: configs,
                 config_matches_walk_forward: Object.fromEntries(KEYS.map(k => [k, false])),
                 // the fixture's trials ran at commit a...a on a clean tree: 2 walk-forward and 1 doubled-cost, x 6
