@@ -150,10 +150,13 @@ function dailyReturns(points) {
 }
 
 /**
- * Return metrics of an equity series (any unit, the series only has to be positive at its start).
+ * Return metrics of an equity series (any unit, the series only has to be positive at its start). `daysPerYear`
+ * annualises the Sharpe ratio, its standard error, the volatility and the annualised return: 365 for the daily
+ * points of a coin that trades every day, 252 for the trade-date points of the futures scoring (go/no-go futures
+ * pre-registration, section 6).
  * @param {Array<{time: number, equity: number}>} points  oldest first
  */
-function seriesMetrics(points) {
+function seriesMetrics(points, daysPerYear = YEAR_DAYS) {
     const returns = dailyReturns(points);
     const n = returns.length;
     const rs = returns.map(x => x.r);
@@ -163,20 +166,20 @@ function seriesMetrics(points) {
     const out = {sample: {daily_returns: n, days: days, start_equity: start, end_equity: end}};
     out.total_return = {value: start > 0 ? Math.max(end, 0) / start - 1 : null, n: n};
     out.annualised_return = days > 0 && start > 0 ?
-        {value: (Math.max(end, 0) / start) ** (YEAR_DAYS / days) - 1, n: n,
-            days_per_year: YEAR_DAYS} :
+        {value: (Math.max(end, 0) / start) ** (daysPerYear / days) - 1, n: n,
+            days_per_year: daysPerYear} :
         undef('the window is empty or starts without equity', {n: n});
     const sd = stdev(rs);
     out.annualised_volatility = sd === null ? undef('fewer than 2 daily returns', {n: n}) :
-        {value: sd * Math.sqrt(YEAR_DAYS), n: n};
+        {value: sd * Math.sqrt(daysPerYear), n: n};
     if (sd === null || sd === 0 || n < 3) {
         out.sharpe = undef(n < 3 ? 'fewer than 3 daily returns' : 'daily returns have no variance', {n: n});
     } else {
         const daily = mean(rs) / sd;
         const {skew, kurtosis} = moments(rs);
         const variance = (1 + daily * daily / 2 - skew * daily + (kurtosis - 3) / 4 * daily * daily) / n;
-        const se = Math.sqrt(Math.max(variance, 0)) * Math.sqrt(YEAR_DAYS);
-        out.sharpe = {value: daily * Math.sqrt(YEAR_DAYS), standard_error: se, n: n, skew: skew,
+        const se = Math.sqrt(Math.max(variance, 0)) * Math.sqrt(daysPerYear);
+        out.sharpe = {value: daily * Math.sqrt(daysPerYear), standard_error: se, n: n, skew: skew,
             kurtosis: kurtosis, risk_free_rate: 0};
     }
     const dd = maxDrawdown(points.map(p => p.equity));
@@ -197,8 +200,8 @@ function seriesMetrics(points) {
         const ys = years.get(y);
         const s = stdev(ys);
         return {year: y, n: ys.length, return: ys.reduce((a, r) => a * (1 + r), 1) - 1,
-            annualised_volatility: s === null ? null : s * Math.sqrt(YEAR_DAYS),
-            sharpe: s === null || s === 0 ? null : mean(ys) / s * Math.sqrt(YEAR_DAYS)};
+            annualised_volatility: s === null ? null : s * Math.sqrt(daysPerYear),
+            sharpe: s === null || s === 0 ? null : mean(ys) / s * Math.sqrt(daysPerYear)};
     });
     return out;
 }
