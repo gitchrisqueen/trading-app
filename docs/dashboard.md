@@ -43,11 +43,22 @@ node scripts/dashboard/export.js \
 - **Nothing is judged.** The page shows no pass or fail; the test is judged once, at the end, by the evaluation.
 - **Carry testnet account.** The newest `status` line, the fills, refusals and cancels (last 50), and `alerts_24h`:
   refusals plus STATUS lines whose outcome is not `filled`, `hold` or `skip`, in the last 24 hours. Unjudged.
-- **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body. A line is shown only when its text is one
-  of the titles frozen in `src/dashboard/t28titles.js` (copied from #418 on 2026-12-08, before any T28 result); any
-  other line shows only the issue numbers it names, or `(withheld)`, so a result or verdict typed into the issue never
-  reaches the page. When the owner adds a step to #418, add its title there by pull request. It reads no T28 result,
-  and `results_published` is always false.
+- **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body, and only as a plain-English label with
+  its done state. The labels live in `src/dashboard/t28titles.js`, keyed by each line's exact text as it read on
+  2026-12-08. A label has no digit, no issue number and no result word. A line with no label (a new step, or an edited
+  one) shows as `New step (label pending)`, so a result, figure or issue number typed into the issue never reaches the
+  page, and the exporter logs one line with the count (`<N> of the #418 steps have no label`). The test uses licensed
+  market data, so its numbers stay private: the page says so, reads no T28 result, and `results_published` is always
+  false. When it ends, the page shows only the verdict word.
+
+  When the owner adds or edits a step, check the live issue against the labels (read-only):
+
+  ```bash
+  gh issue view 418 -R gitchrisqueen/trading-app --json body | node scripts/dashboard/t28-labels-check.js
+  ```
+
+  It lists each line with no label and exits 1 when there is one. Add a label for each line by pull request, and
+  refresh the snapshot `__tests__/fixtures/dashboard/issue418-checklist.json` in the same pull request.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
 
@@ -57,7 +68,7 @@ node scripts/dashboard/export.js \
 `github.com`, `gitchrisqueen.github.io`, `test.deribit.com` and `www.deribit.com` (also an IP address or `localhost`);
 an e-mail address; an absolute local path; a key-like word (`CLIENT_ID`, `CLIENT_SECRET`, `secret`, `token`, ...); a
 run of 32 or more hex digits or a long base64-like run; a term on the denylist. It checks keys and values, and reports
-the kind and the JSON path only. Free text from outside (a checklist line, an exchange reason) that would break the
+the kind and the JSON path only. Free text (a checklist label, an exchange reason) that would break the
 rule is shown as `(withheld)`; anything else that breaks it refuses the whole export.
 
 Exchange account user names, the host's own name and the internal system name cannot be told from ordinary words, so

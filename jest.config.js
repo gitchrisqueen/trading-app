@@ -457,6 +457,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // #418 step-label check (dashboard follow-up): measured 100 / 100 / 100 / 100 locally on 2026-12-08.
+        "**/scripts/dashboard/t28-labels-check.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         // Carry paper test liveness watcher (issue #340, journal archive #376). Floors just under measured 2026-12-05
         // (99.54 / 94.87 / 96.29 / 99.75); the uncovered code is the default parameters in the runOnce() signature.
         "**/scripts/forward/carry-watch.js": {
