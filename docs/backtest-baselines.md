@@ -132,8 +132,42 @@ it drives 300 random trades through `SimBroker` itself (five fill and cost setti
 with positive funding; a time limit with negative funding), the way the run loop does, and compares the exit reason, the
 exit bar, both fill prices, R, fees in R and funding in R. The test also asserts that the series produced gaps through
 stops, targets taken as a taker, trades open at the end, and time-limit exits. The scan implements the `pessimistic`
-same-bar mode and an inverse contract. A run with `sameBarMode: ohlc_path` or a linear contract is refused with a
-message.
+same-bar mode and an inverse contract; that proof is for inverse contracts only. A CME futures root (below) is also
+accepted, but the scan is not proven equal to the futures run's own broker by a differential test: it is checked by
+hand-worked trades and rolls. A run with `sameBarMode: ohlc_path` or a linear contract of any other kind is refused
+with a message.
+
+### A CME futures run (ES, NQ, GC)
+
+A run with `cmeFutures` ([futures-run.md](futures-run.md)) gets the same random entry on its own contract, in USD:
+
+- **Bars.** The held contract's own raw bars, rebuilt over the run's load range (so the roll schedule is the run's)
+  through the futures read guard, as the report reads them. Orders and fills are on raw prices; so are the random trades.
+- **Costs.** `settings` holds the tick size and the USD per point of one contract (`contractSize`: ES 50, NQ 20, GC
+  100), the fee in USD per contract per side (`cmeFutures.feePerSideUsd`, the same for a market and a resting fill) and
+  the slippage in ticks (`broker.slippageTicks`), both stated by the run's config and never defaulted. There is no
+  funding and no rate fee. The pre-registered values are in [the futures pre-registration](go-no-go/preregistration-futures.md),
+  section 5; a doubled-cost run states its own.
+- **A trade.** Gross P&L is points times `contractSize`; fees are `feePerSideUsd` on every fill; the planned risk is
+  the distance from the planned entry to the stop times `contractSize`. R is as before, so it does not depend on the
+  number of contracts. The run rounds its size down to whole contracts; the baseline does not (a warning says so).
+- **Rolls.** A random trade open across a roll follows the run's roll rule (`rollFills`, futures-run.md): two fills,
+  closing the old contract and opening the new one at the roll's two prices, each moved `slippageTicks` against the
+  trader and charged the fee. Its stop and target move by the roll's difference, as the run's resting orders do. This is
+  checked by hand-worked rolls, not against the run's broker. A decision on the last bar before a
+  roll is not drawn, because its entry would fill on another contract.
+- **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says. The one
+  exception is the broker's rule for any run: when the bar right after entry opens through the target and the entry bar
+  closed at or beyond it, the order was marketable on arrival, takes liquidity at max(T, open - slippage) for a long
+  or min(T, open + slippage) for a short, and pays the taker slippage. Any other bar that opens through the target fills
+  at T (or at the open under `restingGapFill: open`) with no slippage.
+- **Bars with a gap.** A decision bar needs the next minute to exist, so no random trade enters across the daily halt or
+  a weekend, but a trade already open may be held across one, as the run's may.
+- **No holds.** `buy_and_hold` and `strategy_beside` are `null` for a futures run, with `buy_and_hold_reason` saying why:
+  the coin-margined holds do not apply, and the futures pre-registration asks for random entry only. A futures run
+  with no R trade gets `random_entry_applies: false`, the reason, and no risk-based block.
+- **Not changed.** An inverse run (BTC perpetual or dated) reads the same bars, with the same settings, rolls none, and
+  writes the same `baselines.json` byte for byte.
 
 ### The two entry models
 
@@ -339,8 +373,8 @@ The go/no-go's criterion D1 compares a strategy with `constant_long_1x` over its
   with no backup. Everything is derived from the run folder, so a re-run is safe; to keep an earlier `baselines.json`
   (another seed, say), copy it aside first. The run folder's own files are never changed.
 - **No upper bound on `--seeds`.** A very large value runs for a long time and holds every seed's figures in memory.
-- **Inverse contracts and pessimistic same-bar fills only.** A linear contract (task V01b) or `sameBarMode: ohlc_path` is
-  refused.
+- **Inverse contracts, CME futures roots and pessimistic same-bar fills only.** A linear contract of another kind (task
+  V01b) or `sameBarMode: ohlc_path` is refused.
 - **Funding on the random-entry path is a constant rate.** The random trades and `buy_and_hold` apply `fundingRate8h`
   only, not a history file; with the default it is 0 and the report says funding was not modelled. A run with
   `fundingHistory` and R trades gets a warning that its baselines do not use the history. The hold-only path does use the
