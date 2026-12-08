@@ -354,6 +354,170 @@ describe('futures read guard', () => {
     });
   });
 
+  describe('the holdout read: one logged call, then a grant (issue #441)', () => {
+    const NOW = '2026-12-09T10:00:00.000Z';
+    const COMMIT = 'c'.repeat(40);
+    const logFile = (evalDir) => path.join(evalDir, guard.LOG_FILE);
+    const lines = (evalDir) =>
+      fs.existsSync(logFile(evalDir)) ? fs.readFileSync(logFile(evalDir), 'utf8').trim().split('\n') : [];
+    const ID = 'fut-go-1';
+    const range = { from: B - 120000, to: B + 120000, approvalId: ID };
+
+    test('the one call logs once; inner reads with the id inside the range log nothing and read bars', async () => {
+      const { manifestPath, docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      const seen = await guard.withFuturesHoldoutRead(range, opts, async (record) => {
+        expect(record).toMatchObject({ seq: 1, approvalId: ID });
+        expect(guard.activeFuturesGrant()).toEqual({ approvalId: ID, fromMs: B - 120000, toMs: B + 120000 });
+        const a = guard.loadFuturesBars({ manifestPath, from: B - 60000, to: B + 60000, approvalId: ID });
+        expect(guard.assertFuturesRead({ from: B, to: B + 120000, approvalId: ID })).toEqual({ granted: true });
+        return a.length;
+      });
+      expect(seen).toBe(2);
+      expect(lines(evalDir)).toHaveLength(1);
+      expect(guard.activeFuturesGrant()).toBeNull();
+    });
+
+    test('inside the grant, a read outside the range, without the id or open-ended is decided as before', async () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      await guard.withFuturesHoldoutRead(range, opts, async () => {
+        expect(code(() => guard.assertFuturesRead({ from: B, to: B + 120001 }))).toBe('PAST_BOUNDARY');
+        // the inner call has no docPath of its own, so the committed document decides: no freeze block yet
+        const refused = [
+          { from: B, to: B + 120001, approvalId: ID },
+          { from: B, approvalId: ID },
+          { from: B + 60000, to: B + 30000, approvalId: ID },
+          { from: B, to: B + 1, approvalId: 'other' },
+        ];
+        for (const request of refused) expect(code(() => guard.assertFuturesRead(request))).toBe('FREEZE_UNREADY');
+      });
+      expect(lines(evalDir)).toHaveLength(1);
+    });
+
+    test('the freeze block is read on every granted call: an id removed meanwhile is refused', async () => {
+      const { docPath, evalDir } = setup(GOOD);
+      await guard.withFuturesHoldoutRead(range, { docPath, evalDir, now: NOW, commitSha: COMMIT }, async () => {
+        fs.writeFileSync(docPath, GOOD.replace('fut-go-1', 'fut-go-2'));
+        expect(code(() => guard.assertFuturesRead({ from: B, to: B + 1, approvalId: ID }))).toBe('BAD_APPROVAL');
+        fs.writeFileSync(docPath, FREEZE('Not yet filled'));
+        expect(code(() => guard.assertFuturesRead({ from: B, to: B + 1, approvalId: ID }))).toBe('FREEZE_UNREADY');
+      });
+    });
+
+    test('one grant at a time; it ends when the work throws; a refused call opens none', async () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      const failing = guard.withFuturesHoldoutRead(range, opts, async () => {
+        await expect(guard.withFuturesHoldoutRead(range, opts, async () => 1)).rejects.toMatchObject({
+          code: 'READ_OPEN',
+        });
+        throw new Error('work failed');
+      });
+      await expect(failing).rejects.toThrow('work failed');
+      expect(guard.activeFuturesGrant()).toBeNull();
+      let ran = false;
+      const refused = guard.withFuturesHoldoutRead({ ...range, approvalId: 'nope' }, opts, async () => {
+        ran = true;
+      });
+      await expect(refused).rejects.toMatchObject({ code: 'BAD_APPROVAL' });
+      expect(ran).toBe(false);
+      expect(guard.activeFuturesGrant()).toBeNull();
+    });
+
+    test('the one call names both ends, and its range reaches the boundary', async () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir };
+      for (const bad of [{ to: B + 1 }, { from: B }, { from: B - 2, to: B }]) {
+        const call = guard.withFuturesHoldoutRead({ ...bad, approvalId: ID }, opts, async () => 1);
+        await expect(call).rejects.toMatchObject({ code: 'RANGE' });
+      }
+      await expect(guard.withFuturesHoldoutRead(undefined, opts, async () => 1)).rejects.toMatchObject({
+        code: 'RANGE',
+      });
+      // no options: the committed document decides, which has no freeze block yet
+      await expect(guard.withFuturesHoldoutRead(range, undefined, async () => 1)).rejects.toMatchObject({
+        code: 'FREEZE_UNREADY',
+      });
+      expect(lines(evalDir)).toEqual([]);
+    });
+
+    test('a continuous series may reach past the boundary only inside the grant, up to its end', async () => {
+      const cont = require('../src/backtest/cmecontinuous');
+      const schedule = { held: [{ tradeDate: '2025-12-01', contract: 'ESH6' }], rolls: [] };
+      const bar = (time) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+      const minuteBars = { ESH6: [bar(B + 60000)] };
+      expect(() => cont.continuousSeries({ minuteBars, schedule, toMs: B + 120000 })).toThrow(/futures holdout/);
+      const { docPath, evalDir } = setup(GOOD);
+      await guard.withFuturesHoldoutRead(range, { docPath, evalDir, now: NOW, commitSha: COMMIT }, async () => {
+        expect(cont.continuousSeries({ minuteBars, schedule, fromMs: B, toMs: B + 120000 }).length).toBe(1);
+        expect(() => cont.continuousSeries({ minuteBars, schedule, toMs: B + 120001 })).toThrow(/futures holdout/);
+        const late = { ESH6: [bar(B + 120000)] };
+        const call = () => cont.continuousSeries({ minuteBars: late, schedule, toMs: B + 120000 });
+        expect(call).toThrow(/end of the open holdout read/);
+      });
+    });
+
+    test('logRerunCause appends a cause line that the chain accepts; a bad one is refused', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      guard.assertFuturesRead(range, opts);
+      const request = { approvalId: ID, attempt: 'fsd-holdout-a2', cause: 'the host rebooted' };
+      const line = guard.logRerunCause(request, opts);
+      expect(line).toEqual({
+        seq: 2,
+        time: NOW,
+        event: 'rerun-cause',
+        attempt: 'fsd-holdout-a2',
+        cause: 'the host rebooted',
+        approvalId: ID,
+        from: null,
+        to: null,
+        boundary: '2025-12-01T00:00:00.000Z',
+        commit: COMMIT,
+        prev: crypto.createHash('sha256').update(lines(evalDir)[0]).digest('hex'),
+      });
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 2 });
+      const bad = [
+        [{ approvalId: '', attempt: 'a2', cause: 'x' }, 'BAD_APPROVAL'],
+        [{ approvalId: 'x'.repeat(65), attempt: 'a2', cause: 'x' }, 'BAD_APPROVAL'],
+        [{ approvalId: ID, attempt: '-a2', cause: 'x' }, 'BAD_CAUSE'],
+        [{ approvalId: ID, attempt: 7, cause: 'x' }, 'BAD_CAUSE'],
+        [{ approvalId: ID, attempt: 'a2', cause: ' ' }, 'BAD_CAUSE'],
+        [{ approvalId: ID, attempt: 'a2', cause: 'a\nb' }, 'BAD_CAUSE'],
+        [{ approvalId: ID, attempt: 'a2', cause: 'x'.repeat(501) }, 'BAD_CAUSE'],
+        [{ approvalId: 'other', attempt: 'a2', cause: 'x' }, 'BAD_APPROVAL'],
+      ];
+      for (const [req, expected] of bad) expect(code(() => guard.logRerunCause(req, opts))).toBe(expected);
+      expect(code(() => guard.logRerunCause(undefined, opts))).toBe('BAD_APPROVAL');
+      fs.writeFileSync(docPath, FREEZE('Not yet filled'));
+      const unready = { approvalId: ID, attempt: 'a2', cause: 'x' };
+      expect(code(() => guard.logRerunCause(unready, opts))).toBe('FREEZE_UNREADY');
+      expect(code(() => guard.logRerunCause(unready))).toBe('FREEZE_UNREADY');
+      expect(lines(evalDir)).toHaveLength(2);
+    });
+
+    test('a malformed cause line breaks the chain', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      guard.logRerunCause({ approvalId: ID, attempt: 'fsd-holdout-a2', cause: 'reboot' }, opts);
+      const good = JSON.parse(lines(evalDir)[0]);
+      const changes = [
+        { event: 'other' },
+        { attempt: '' },
+        { cause: '' },
+        { cause: 5 },
+        { from: '2025-12-01T00:00:00.000Z' },
+        { to: '2025-12-01T00:00:00.000Z' },
+      ];
+      for (const change of changes) {
+        fs.writeFileSync(logFile(evalDir), `${JSON.stringify({ ...good, ...change })}\n`);
+        const check = guard.checkFuturesLog({ evalDir });
+        expect(check).toMatchObject({ ok: false, error: 'line 1 is malformed or out of sequence' });
+      }
+    });
+  });
+
   describe('docPath and other test options are ignored outside a test run (issue #443)', () => {
     const saved = { env: process.env.NODE_ENV, worker: process.env.JEST_WORKER_ID };
     afterEach(() => {

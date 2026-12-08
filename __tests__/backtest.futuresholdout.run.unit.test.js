@@ -1,0 +1,293 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * The futures holdout command end to end (issue #441, pre-registration section 7): one guarded read of a synthetic ES
+ * dataset across the boundary, the record, the emission marker, and the re-run rule of 2026-12-08 on every path.
+ * Synthetic fixtures only; no real CME data and no network. The window is the fixture's replay (a test seam).
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const holdout = require('../src/backtest/futuresholdout');
+const guard = require('../src/backtest/futuresguard');
+const run = require('../scripts/backtest/run');
+const {writeHoldoutScenario} = require('./fixtures/cme-holdout-scenario');
+const {makeSetup, logLines, readJson, recordOf, codeOf, sha256} = require('./fixtures/futures-holdout-setup');
+
+const [A1, A2] = holdout.ATTEMPTS;
+let root;
+let fixture;
+const setups = [];
+
+beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-holdout-data-'));
+    fixture = writeHoldoutScenario(path.join(root, 'cme'));
+});
+
+afterAll(() => {
+    fs.rmSync(root, {recursive: true, force: true});
+    for (const s of setups) fs.rmSync(s.dir, {recursive: true, force: true});
+});
+
+function setup(extra) {
+    const s = makeSetup(fixture.dataset, fixture.window, extra);
+    setups.push(s);
+    return s;
+}
+
+const exists = (s, name) => fs.existsSync(path.join(s.paths.recordDir, name));
+/** Replays that end the way a kill would: the signal arrives while a cell replays. */
+const killedReplay = (s) => async () => {
+    s.proc.emit('SIGTERM', 'SIGTERM');
+    throw new Error('the process is going away');
+};
+
+const PROGRESS = /^\[futures-holdout\] (Guard call made once|Replaying es-(daily|hourly) \(parameter set c01\))/;
+
+describe('one read, start to finish', () => {
+    let s;
+    let out;
+
+    beforeAll(async () => {
+        s = setup();
+        out = await holdout.runFuturesHoldout(s.options);
+    }, 120000);
+
+    test('the guard logs exactly one line: the whole range, from the earliest warm-up to the window end', () => {
+        const lines = logLines(s.paths.evalDir);
+        expect(lines).toHaveLength(1);
+        const line = JSON.parse(lines[0]);
+        expect(line).toMatchObject({seq: 1, approvalId: holdout.APPROVAL_ID, to: new Date(fixture.window.to)
+            .toISOString(), commit: 'a'.repeat(40)});
+        expect(Date.parse(line.from)).toBeLessThan(guard.FUTURES_BOUNDARY_MS);
+        expect(line.event).toBeUndefined();
+    });
+
+    test('the record names the read: commit, manifest, config hashes, sets, the log line hash, times', () => {
+        const record = recordOf(s, A1);
+        const line = logLines(s.paths.evalDir)[0];
+        expect(record).toMatchObject({attempt_id: A1, approval_id: holdout.APPROVAL_ID, commit: 'a'.repeat(40),
+            frozen_commit: 'f'.repeat(40), dataset_manifest_sha256: s.manifest, config_sha256: s.configs,
+            sets_sha256: sha256(fs.readFileSync(s.paths.sets)), status: 'finished', emitted: true, rerun_of: null,
+            error: null});
+        expect(record.access_log).toMatchObject({read_line_seq: 1, read_line_sha256: sha256(line),
+            head_before: '0'.repeat(64), cause_line_sha256: null});
+        for (const key of ['started_at', 'reads_ended_at', 'ended_at']) expect(record[key]).toMatch(/Z$/);
+        const result = fs.readFileSync(path.join(s.paths.recordDir, `${A1}.result.json`));
+        expect(record.result_sha256).toBe(sha256(result));
+    });
+
+    test('pooled over the two cells: two trades entered after the boundary, too few to tell, H1 holds', () => {
+        const doc = out.doc;
+        expect(doc.classification.result).toBe('too few trades to tell');
+        expect(doc.figures.trades).toBe(2);
+        expect(doc.figures.cells.map((c) => [c.key, c.trades])).toEqual([['es-daily', 1], ['es-hourly', 1]]);
+        expect(doc.classification.checks.find((c) => c.id === 'H1').pass).toBe(true);
+        expect(doc.classification.checks.find((c) => c.id === 'H5').pass).toBe(true);
+        expect(doc.figures.instruments.find((i) => i.root === 'ES').trades).toBe(2);
+        expect(doc.figures.randomMedian === null || Number.isFinite(doc.figures.randomMedian)).toBe(true);
+    });
+
+    test('the marker, the run folders and the replay output exist; output came only after the record', () => {
+        expect(exists(s, `${A1}.emitted`)).toBe(true);
+        for (const key of ['es-daily', 'es-hourly']) {
+            expect(fs.existsSync(path.join(s.paths.out, A1, key, 'ledger.json'))).toBe(true);
+        }
+        expect(fs.existsSync(path.join(s.paths.out, A1, 'replay-output.log'))).toBe(true);
+        const firstResult = s.printed.findIndex((m) => m.startsWith('# Futures holdout read'));
+        expect(firstResult).toBeGreaterThan(0);
+        for (const m of s.printed.slice(0, firstResult)) {
+            expect(m).toMatch(PROGRESS);
+        }
+    });
+
+    test('a second invocation is refused before any bar; no re-run cause may be logged', async () => {
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('READ_SPENT');
+        const again = () => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'try again'}));
+        expect(again).toThrow(/emission marker/);
+        expect(logLines(s.paths.evalDir)).toHaveLength(1);
+        expect(fs.existsSync(path.join(s.paths.recordDir, '.holdout.lock'))).toBe(false);
+    });
+});
+
+describe('the re-run rule', () => {
+    test('a kill before any output: interrupted, then a re-run only after its cause is logged, then never again',
+        async () => {
+            const s = setup();
+            const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+                {replayInMemory: killedReplay(s)})});
+            const error = await holdout.runFuturesHoldout(killed).catch((e) => e);
+            expect(error.code).toBe('INTERRUPTED');
+            expect(holdout.exitCodeOf(error)).toBe(2);
+            expect(s.exits).toEqual([2]);
+            expect(recordOf(s, A1)).toMatchObject({status: 'interrupted', emitted: false,
+                error: 'interrupted by SIGTERM'});
+            expect(exists(s, `${A1}.emitted`)).toBe(false);
+            expect(exists(s, `${A1}.result.json`)).toBe(false);
+            expect(fs.existsSync(path.join(s.paths.out, A1))).toBe(false);
+            expect(s.proc.listenerCount('SIGTERM')).toBe(0);
+
+            expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('CAUSE_NOT_LOGGED');
+            expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'two\nlines'})))
+                .toThrow(/one line/);
+            const cause = holdout.logRerunCause(Object.assign({}, s.options, {cause: 'the host rebooted'}));
+            expect(cause).toMatchObject({seq: 2, event: 'rerun-cause', attempt: A2, cause: 'the host rebooted',
+                from: null, to: null});
+            expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'again'})))
+                .toThrow(/already logged/);
+
+            const out = await holdout.runFuturesHoldout(s.options);
+            expect(out.doc.attempt_id).toBe(A2);
+            expect(logLines(s.paths.evalDir)).toHaveLength(3);
+            const record = recordOf(s, A2);
+            expect(record.rerun_of).toMatchObject({attempt: A1, cause: 'the host rebooted', cause_seq: 2,
+                cause_line_sha256: sha256(logLines(s.paths.evalDir)[1])});
+            expect(record.access_log).toMatchObject({read_line_seq: 3,
+                cause_line_sha256: sha256(logLines(s.paths.evalDir)[1])});
+
+            expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('THIRD_READ');
+            expect(() => holdout.logRerunCause(Object.assign({}, s.options, {cause: 'x'}))).toThrow(/already/);
+            expect(logLines(s.paths.evalDir)).toHaveLength(3);
+        }, 120000);
+
+    test('the re-run must use the same sets, code, manifest and configs; a refusal reads nothing', async () => {
+        const s = setup();
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: killedReplay(s)})});
+        await holdout.runFuturesHoldout(killed).catch(() => {});
+        holdout.logRerunCause(Object.assign({}, s.options, {cause: 'out of memory'}));
+        s.writeSets({'es-daily': 'c02', 'es-hourly': 'c01', 'nq-daily': null, 'nq-hourly': null, 'gc-daily': null,
+            'gc-hourly': null});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('INPUTS_CHANGED');
+        s.writeSets({'es-daily': 'c01', 'es-hourly': 'c01', 'nq-daily': null, 'nq-hourly': null, 'gc-daily': null,
+            'gc-hourly': null});
+        s.state.head = 'b'.repeat(40);
+        s.state.diff = 'src/backtest/futuresrun.js\n';
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('CODE_CHANGED');
+        s.state.diff = '';
+        s.state.ancestor = false;
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('NOT_AT_FREEZE');
+        expect(logLines(s.paths.evalDir)).toHaveLength(2);
+        expect(exists(s, `${A2}.record.json`)).toBe(false);
+    }, 120000);
+
+    test('an exception in a replay is a result ("not run"): final, no re-run', async () => {
+        const s = setup();
+        const broken = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: async () => {
+                throw new Error('CME calendar does not reconcile');
+            }})});
+        const out = await holdout.runFuturesHoldout(broken);
+        expect(out.doc.classification).toMatchObject({result: 'not run'});
+        expect(out.doc.classification.reason).toMatch(/es-daily did not finish: Error: CME calendar/);
+        expect(out.doc.figures).toBeNull();
+        expect(out.text).toMatch(/The holdout is spent/);
+        expect(recordOf(s, A1)).toMatchObject({status: 'finished', emitted: true});
+        expect(exists(s, `${A1}.emitted`)).toBe(true);
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('READ_SPENT');
+    });
+
+    test('console lines during the replay (a risk-limit line) are held, then saved only after the record', async () => {
+        const s = setup();
+        const noisy = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {replayInMemory: async (...args) => {
+                console.error('[TradingLogic.js] RISK LIMIT | daily-loss | measured: 0.031 | action: halt');
+                return run.replayInMemory(...args);
+            }})});
+        const spy = jest.spyOn(process.stderr, 'write');
+        await holdout.runFuturesHoldout(noisy);
+        expect(spy.mock.calls.some(([m]) => String(m).includes('RISK LIMIT'))).toBe(false);
+        spy.mockRestore();
+        expect(s.printed.some((m) => m.includes('RISK LIMIT'))).toBe(false);
+        const saved = fs.readFileSync(path.join(s.paths.out, A1, 'replay-output.log'), 'utf8');
+        expect(saved).toContain('[error] [TradingLogic.js] RISK LIMIT | daily-loss');
+    }, 120000);
+
+    test('a read line under the approval id that is not this attempt\'s stops before any bar is read', async () => {
+        const s = setup();
+        let calls = 0;
+        const now = () => {
+            calls++;
+            if (calls === 2) {
+                // Another process gets its read in between this command's checks and its guard call
+                guard.assertFuturesRead({from: '2025-11-01T00:00:00Z', to: '2025-12-02T00:00:00Z',
+                    approvalId: holdout.APPROVAL_ID}, {docPath: s.paths.docPath, evalDir: s.paths.evalDir,
+                    commitSha: 'a'.repeat(40)});
+            }
+            return new Date(Date.UTC(2026, 11, 9, 12, 0, calls));
+        };
+        const replays = [];
+        const opts = Object.assign({}, s.options, {now, deps: Object.assign({}, s.options.deps,
+            {replayInMemory: async () => replays.push(1)})});
+        const error = await holdout.runFuturesHoldout(opts).catch((e) => e);
+        expect(error.code).toBe('CONCURRENT_READ');
+        expect(error.readSpent).toBe(true);
+        expect(replays).toEqual([]);
+        expect(recordOf(s, A1).status).toBe('failed');
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('THIRD_READ');
+    });
+});
+
+describe('nothing to read, and refusals before the read', () => {
+    test('no cell has a set: not run, the guard is not called, and the attempt is closed', async () => {
+        const s = setup({sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null,
+            'gc-daily': null, 'gc-hourly': null}});
+        const out = await holdout.runFuturesHoldout(s.options);
+        expect(out.doc.classification.result).toBe('not run');
+        expect(logLines(s.paths.evalDir)).toEqual([]);
+        expect(recordOf(s, A1)).toMatchObject({status: 'finished', range: null, access_log: null});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('RECORD_MISMATCH');
+    });
+
+    test('each refusal leaves the access log empty and the attempt unspent', async () => {
+        const s = setup();
+        s.state.status = ' M src/backtest/futuresrun.js\n';
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('TREE_DIRTY');
+        s.state.status = '?? eval/futures-holdout/\n M eval/futures-access.jsonl\n';
+        s.rewriteDoc({configs: Object.assign({}, s.configs, {'es-daily': '0'.repeat(64)})});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('CONFIG_NOT_FROZEN');
+        s.rewriteDoc({manifest: '0'.repeat(64)});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('MANIFEST_NOT_FROZEN');
+        s.rewriteDoc();
+        const late = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps,
+            {dataStartMs: () => fixture.window.from})});
+        expect(await codeOf(holdout.runFuturesHoldout(late))).toBe('DATA_TOO_SHORT');
+        expect(await codeOf(holdout.runFuturesHoldout(Object.assign({}, s.options, {sets: undefined}))))
+            .toBe('BAD_SETS');
+        s.writeSets({'es-daily': 'c09', 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null, 'gc-daily': null,
+            'gc-hourly': null});
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('BAD_SETS');
+        const before = Object.assign({}, s.options, {window: {from: fixture.window.from - 864e5 * 30,
+            to: fixture.window.to}});
+        expect(await codeOf(holdout.runFuturesHoldout(before))).toBe('BAD_WINDOW');
+        fs.writeFileSync(path.join(s.paths.recordDir, '.holdout.lock'), '');
+        expect(await codeOf(holdout.runFuturesHoldout(s.options))).toBe('LOCKED');
+        expect(logLines(s.paths.evalDir)).toEqual([]);
+        expect(exists(s, `${A1}.record.json`)).toBe(false);
+    });
+
+    test('a guard refusal at the read call leaves a pending record, and the next attempt is still a1', async () => {
+        const s = setup();
+        fs.writeFileSync(path.join(s.paths.evalDir, `futures-access.jsonl${guard.LOCK_SUFFIX}`), '');
+        const error = await holdout.runFuturesHoldout(s.options).catch((e) => e);
+        expect(error.code).toBe('LOG_LOCKED');
+        expect(holdout.exitCodeOf(error)).toBe(1);
+        expect(recordOf(s, A1).status).toBe('pending');
+        const files = {a1: holdout.attemptFiles(s.paths.recordDir, s.paths.out, A1),
+            a2: holdout.attemptFiles(s.paths.recordDir, s.paths.out, A2)};
+        expect(holdout.decideAttempt(holdout.logState(s.paths.evalDir), files)).toEqual({attempt: A1});
+    });
+});
+
+describe('the futures run path outside the holdout read is unchanged', () => {
+    test('a run whose range reaches the boundary is still refused without the read', () => {
+        const futuresRun = require('../src/backtest/futuresrun');
+        expect(() => futuresRun.provenance({dataset: fixture.dataset, root: 'ES', from: fixture.window.from - 864e5,
+            to: fixture.window.to})).toThrow(/futures holdout/);
+        expect(guard.activeFuturesGrant()).toBeNull();
+    });
+});

@@ -1,0 +1,825 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/**
+ * The futures holdout command (docs/go-no-go/preregistration-futures.md section 7, prerequisite F7; issue #441;
+ * docs/futures-holdout.md).
+ *
+ * One invocation reads the futures holdout (2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC) once, for every cell that
+ * has a holdout parameter set, with the approval id of section 7. It makes one logged guard call for the whole range
+ * (futuresguard.js `withFuturesHoldoutRead`): every bar is then read through `loadFuturesBars` with that id, inside
+ * the grant the call opens. Only trades entered at or after the boundary count. It computes H1 to H5 pooled, as
+ * section 7 item 3 defines them, and writes a record of the read (committed with the report).
+ *
+ * The re-run rule (the coordinator's ruling of 2026-12-08 on #441) is enforced here, from the access log and the
+ * record, never from a flag:
+ *   - at most one re-run, attempt id `fsd-holdout-a2`, and never a third read;
+ *   - only when the first attempt exited before its result file was written and before any trade, R or metric was
+ *     printed or saved anywhere;
+ *   - the same frozen commit, dataset manifest sha256, config hashes and holdout sets;
+ *   - the cause is logged in the hash-chained access log first (`logRerunCause`).
+ *
+ * How "emitted" is detected. While the cells replay, the trades stay in memory and every console line (the engine's
+ * risk-limit lines among them) is held in a buffer, so nothing about a result is printed or saved. When the replays
+ * end, the record is written (status `replayed`), then the emission marker `<attempt>.emitted` (created with O_EXCL),
+ * then the record again (`emitting`). Only after that are run folders, figures, the result file and the printout
+ * written. An attempt with a marker, a result file, run folders or a record past `replayed` is final. An exception
+ * in a cell's replay (a data gap, an engine error) is a result too: it is written as "not run" and is final. Only an
+ * exit with nothing emitted (a signal, a kill, a failure to write the record) leaves a re-run possible.
+ *
+ * Everything that can be refused is refused before the guard call, so a refusal never spends the read. Backtest
+ * only: nothing here places an order or talks to an exchange.
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const {execFileSync} = require('child_process');
+
+const guard = require('./futuresguard');
+const futuresRun = require('./futuresrun');
+const futuresScore = require('./futuresscore');
+const HistoricalDataConnector = require('./historicalconnector');
+const RB = require('./riskbar');
+const wf = require('./walkforward');
+const {warmupStart, hashJson} = require('./runner');
+const {DEFAULT_EVAL_DIR} = require('./holdout');
+
+/** Section 7 item 2: the one approval id, named by the pre-registration and repeated in the freeze block. */
+const APPROVAL_ID = 't28-futures-sd-holdout-2026-12-08';
+/** The first attempt and the one re-run the ruling allows. There is no third. */
+const ATTEMPTS = Object.freeze(['fsd-holdout-a1', 'fsd-holdout-a2']);
+const WRITER = 'fsd-holdout';
+/** Section 1 and section 7 item 2: the holdout, `to` exclusive. */
+const HOLDOUT_WINDOW = Object.freeze({from: guard.FUTURES_BOUNDARY_MS, to: Date.UTC(2026, 11, 7)});
+const DOC_PATH = 'docs/go-no-go/preregistration-futures.md';
+const CONFIG_DIR = 'backtests/futures-sd';
+const RECORD_DIR = 'eval/futures-holdout';
+/** Section 7 item 3: fewer pooled trades than this is "too few trades to tell", checked first. */
+const MIN_TRADES = 30;
+const MAX_DRAWDOWN = 0.20;
+const DAYS_PER_YEAR = futuresScore.DAYS_PER_YEAR;
+const CAUSE_MAX_LENGTH = 500;
+const NO_TRIAL = 'no trial: the read is in the futures access log';
+/**
+ * Paths that may differ between the frozen commit and the commit of the read: the freeze block, the results, the
+ * ledger, the access log and the holdout records. Code, configs and data are never in this list.
+ */
+const ALLOWED_CHANGES = Object.freeze([DOC_PATH, 'docs/go-no-go/', 'docs/reports/', 'eval/trials/',
+    `eval/${guard.LOG_FILE}`, `${RECORD_DIR}/`]);
+/** The command's own outputs, which may be uncommitted when an attempt starts (an earlier attempt wrote them). */
+const OWN_OUTPUTS = Object.freeze([`eval/${guard.LOG_FILE}`, `${RECORD_DIR}/`]);
+/** Record statuses that show nothing was emitted: the only ones a re-run may follow. */
+const RERUNNABLE = Object.freeze(['reading', 'replayed', 'interrupted', 'failed']);
+const FREEZE_START = '<!-- futures-freeze:start -->';
+const FREEZE_END = '<!-- futures-freeze:end -->';
+const CONFIG_LINE = /^- Config `([^`\n]+)` sha256 `([0-9a-f]{64})`$/;
+const MANIFEST_LINE = /^- Dataset manifest\.json sha256 `([0-9a-f]{64})`$/;
+const COMMIT_LINE = /^- Futures frozen commit: `?([0-9a-f]{40})`?$/;
+const CANDIDATE_RE = /^c\d{2}$/;
+const SEAMS = ['repoRoot', 'docPath', 'evalDir', 'recordDir', 'configDir', 'out', 'window', 'git', 'now', 'deps',
+    'seeds'];
+
+class FuturesHoldoutError extends Error {
+    constructor(message, code) {
+        super(message);
+        this.name = 'FuturesHoldoutError';
+        this.code = code;
+    }
+}
+
+const fail = (code, message) => {
+    throw new FuturesHoldoutError(message, code);
+};
+const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+const iso = (ms) => new Date(ms).toISOString();
+const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const messageOf = (error) => (error instanceof Error ? `${error.name}: ${error.message}` :
+    `non-Error thrown: ${String(error)}`);
+const configFile = (key) => `${CONFIG_DIR}/fsd-${key}.walkforward.json`;
+
+/** The options only a Jest run may set (as futuresguard.js testOptions): anywhere else they are ignored. */
+function seams(options) {
+    if (!(process.env.NODE_ENV === 'test' && process.env.JEST_WORKER_ID !== undefined)) return {};
+    return Object.fromEntries(SEAMS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The freeze block and the tree (section 10)
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * What the holdout needs from the freeze block, which futuresguard.js must also accept: the approval id of section
+ * 7, the frozen commit, one `- Config `<path>` sha256 `<hex>`` line for each of the six configs and one
+ * `- Dataset manifest.json sha256 `<hex>`` line.
+ */
+function parseHoldoutFreeze(docText) {
+    const checked = guard.parseFuturesFreeze(docText);
+    if (checked.status !== 'ok') fail('FREEZE_UNREADY', `The futures freeze block is not ready: ${checked.message}`);
+    if (!checked.ids.includes(APPROVAL_ID)) {
+        fail('APPROVAL_NOT_IN_FREEZE', `The freeze block does not list the approval id ${APPROVAL_ID} (section 7)`);
+    }
+    const lines = docText.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+    const a = lines.indexOf(FREEZE_START);
+    const b = lines.indexOf(FREEZE_END);
+    const configs = new Map();
+    let manifest = null;
+    let frozenCommit = null;
+    for (const line of lines.slice(a + 1, b)) {
+        const c = CONFIG_LINE.exec(line);
+        const m = MANIFEST_LINE.exec(line);
+        const k = COMMIT_LINE.exec(line);
+        if (c && configs.has(c[1])) fail('FREEZE_INVALID', `The freeze block lists ${c[1]} twice`);
+        if (m && manifest !== null) fail('FREEZE_INVALID', 'The freeze block lists the dataset manifest twice');
+        if (c) configs.set(c[1], c[2]);
+        if (m) manifest = m[1];
+        if (k) frozenCommit = k[1];
+    }
+    if (manifest === null) fail('FREEZE_INCOMPLETE', 'The freeze block names no "- Dataset manifest.json sha256" line');
+    const missing = futuresScore.CELLS.map((c) => configFile(c.key)).filter((f) => !configs.has(f));
+    if (missing.length) fail('FREEZE_INCOMPLETE', `The freeze block lists no sha256 for ${missing.join(', ')}`);
+    return {frozenCommit, configs, manifestSha256: manifest};
+}
+
+const isAllowed = (list, p) => list.some((a) => (a.endsWith('/') ? p.startsWith(a) : p === a));
+
+/** Paths changed between two commits that are not in ALLOWED_CHANGES. */
+function codeChanges(git, from, to) {
+    return git(['diff', '--name-only', from, to]).split('\n').filter(Boolean)
+        .filter((p) => !isAllowed(ALLOWED_CHANGES, p));
+}
+
+/**
+ * Refuse unless the freeze block is ready, the tree is clean (the command's own outputs aside), the frozen commit is
+ * an ancestor of HEAD, and only ALLOWED_CHANGES differ between them. Reads no bar. The pre-registration itself is not
+ * compared with the frozen commit's copy: the freeze PR adds the block and the re-run ruling to section 7 (the
+ * coordinator's note on #441), so the two differ by design. Its sha256 is recorded instead, and a re-run must match it.
+ * @returns {{freeze: Object, head: string}}
+ */
+function assertFrozen({docText, git}) {
+    const freeze = parseHoldoutFreeze(docText);
+    const dirty = git(['status', '--porcelain']).split('\n').filter(Boolean).map((l) => l.slice(3))
+        .filter((p) => !isAllowed(OWN_OUTPUTS, p));
+    if (dirty.length) {
+        fail('TREE_DIRTY', `The tree is not clean (${dirty.slice(0, 5).join(', ')}): the holdout is read at the run ` +
+            'commit only');
+    }
+    const head = git(['rev-parse', 'HEAD']).trim();
+    try {
+        git(['merge-base', '--is-ancestor', freeze.frozenCommit, head]);
+    } catch (error) {
+        fail('NOT_AT_FREEZE', `The frozen commit ${freeze.frozenCommit} is not an ancestor of HEAD ${head}`);
+    }
+    const code = codeChanges(git, freeze.frozenCommit, head);
+    if (code.length) {
+        fail('CODE_CHANGED', `Code, configs or data changed since the frozen commit (${code.length} paths): ` +
+            code.slice(0, 10).join(', '));
+    }
+    return {freeze, head};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The holdout sets and the cells
+// ---------------------------------------------------------------------------------------------------------
+
+/**
+ * The holdout parameter set of each cell, from the file the results PR commits: a JSON object with exactly the six
+ * cell keys, each a candidate id (`c01` ...) or null (the cell has no holdout set, section 4).
+ */
+function readSets(file) {
+    let text;
+    try {
+        text = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+        fail('BAD_SETS', `Cannot read the holdout sets file ${file} (${error.code || error.message})`);
+    }
+    let raw;
+    try {
+        raw = JSON.parse(text);
+    } catch (error) {
+        fail('BAD_SETS', 'The holdout sets file is not JSON');
+    }
+    const keys = futuresScore.CELLS.map((c) => c.key);
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw) ||
+        Object.keys(raw).sort().join() !== keys.slice().sort().join()) {
+        fail('BAD_SETS', `The holdout sets file must name exactly the six cells: ${keys.join(', ')}`);
+    }
+    for (const key of keys) {
+        if (raw[key] !== null && !(typeof raw[key] === 'string' && CANDIDATE_RE.test(raw[key]))) {
+            fail('BAD_SETS', `The holdout set of ${key} must be a candidate id such as c01, or null`);
+        }
+    }
+    return {sets: raw, sha256: sha256(text)};
+}
+
+/**
+ * Each cell: its config's sha256 (checked against the freeze block), and for a cell with a set the run config over
+ * the window (the walk-forward base, the candidate's overrides, the window's times).
+ */
+function resolveCells({freeze, sets, configDir, window, run}) {
+    return futuresScore.CELLS.map((cell) => {
+        const file = path.join(configDir, `fsd-${cell.key}.walkforward.json`);
+        let bytes;
+        try {
+            bytes = fs.readFileSync(file);
+        } catch (error) {
+            fail('CONFIG_NOT_FROZEN', `Cannot read ${configFile(cell.key)} (${error.code || error.message})`);
+        }
+        const hash = sha256(bytes);
+        if (freeze.configs.get(configFile(cell.key)) !== hash) {
+            fail('CONFIG_NOT_FROZEN', `${configFile(cell.key)} has sha256 ${hash}, not the one the freeze block lists`);
+        }
+        const candidate = sets[cell.key];
+        if (candidate === null) return {key: cell.key, root: cell.root, sha256: hash, candidate: null};
+        const wfConfig = wf.normaliseConfig(JSON.parse(bytes.toString('utf8')));
+        const set = wfConfig.candidates.find((c) => c.id === candidate);
+        if (!set) fail('BAD_SETS', `${configFile(cell.key)} has no parameter set ${candidate}`);
+        const config = run.normaliseConfig(Object.assign({}, wfConfig.base, set.overrides,
+            {from: iso(window.from), to: iso(window.to)}));
+        return {key: cell.key, root: cell.root, sha256: hash, candidate, config};
+    });
+}
+
+/** The load range of a cell (the engine's warm-up, as a futures run takes it) and a check of the data's start. */
+function checkData(cell, manifestSha256, deps) {
+    const {dataset, root} = cell.config.cmeFutures;
+    let text;
+    try {
+        text = fs.readFileSync(path.join(dataset, 'manifest.json'));
+    } catch (error) {
+        fail('MANIFEST_NOT_FROZEN', `${cell.key}: cannot read the dataset manifest.json (${error.code})`);
+    }
+    if (sha256(text) !== manifestSha256) {
+        fail('MANIFEST_NOT_FROZEN', `${cell.key}: the dataset manifest.json is not the one the freeze block names`);
+    }
+    const range = futuresRun.loadRange(warmupStart(Date.parse(cell.config.from), cell.config.timeframes,
+        HistoricalDataConnector.VENUES.cme));
+    const first = deps.dataStartMs({dataset, root, before: range.loadFrom});
+    if (!finite(first) || first > range.need) {
+        fail('DATA_TOO_SHORT', `${cell.key}: warm-up data too short: the run needs 1-minute data from ` +
+            `${iso(range.need)}, the data starts at ${finite(first) ? iso(first) : 'nowhere'}`);
+    }
+    return range;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Attempts: what the access log and the records allow (the ruling), pure
+// ---------------------------------------------------------------------------------------------------------
+
+const filesOf = (recordDir, out, attempt) => ({
+    record: path.join(recordDir, `${attempt}.record.json`), emitted: path.join(recordDir, `${attempt}.emitted`),
+    result: path.join(recordDir, `${attempt}.result.json`), runs: path.join(out, attempt)});
+
+/** What exists of an attempt: its record (parsed, or the text when it is not JSON), marker, result and run folders. */
+function attemptFiles(recordDir, out, attempt) {
+    const f = filesOf(recordDir, out, attempt);
+    let record = null;
+    if (fs.existsSync(f.record)) {
+        const text = fs.readFileSync(f.record, 'utf8');
+        try {
+            record = JSON.parse(text);
+        } catch (error) {
+            record = {status: 'unreadable'};
+        }
+    }
+    return {record, emitted: fs.existsSync(f.emitted), result: fs.existsSync(f.result), runs: fs.existsSync(f.runs)};
+}
+
+/** The access log's lines under the approval id: reads (allowed guard calls) and re-run causes, with their hashes. */
+function logState(evalDir) {
+    const file = path.join(evalDir, guard.LOG_FILE);
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const check = guard.checkFuturesLogText(text);
+    if (!check.ok) fail('LOG_BROKEN', `The futures access log does not verify: ${check.error}`);
+    const lines = text === '' ? [] : text.slice(0, -1).split('\n');
+    const entries = lines.map((line) => Object.assign(JSON.parse(line), {sha256: sha256(line)}))
+        .filter((e) => e.approvalId === APPROVAL_ID);
+    return {reads: entries.filter((e) => e.event === undefined), causes: entries.filter((e) => e.event !== undefined),
+        head: check.head, count: check.count};
+}
+
+/** What exists of both attempts. */
+const bothAttempts = (o) => ({a1: attemptFiles(o.recordDir, o.out, ATTEMPTS[0]),
+    a2: attemptFiles(o.recordDir, o.out, ATTEMPTS[1])});
+
+/** True when an attempt left anything beyond a `pending` record (written before its guard call). */
+const started = (f) => (f.record !== null && f.record.status !== 'pending') || f.emitted || f.result || f.runs;
+
+/**
+ * Whether the first attempt may be followed by the one re-run: it read (its record names the log's read line) and
+ * emitted nothing (no marker, no result file, no run folder, and its record stopped before emission).
+ * @returns {?string} null when it may, else why not
+ */
+function rerunBlocker(a1, read) {
+    if (a1.record === null) {
+        return 'the access log holds a read under the approval id, but the record of fsd-holdout-a1 is missing, so ' +
+            'nothing shows it emitted nothing';
+    }
+    if (!a1.record.access_log || a1.record.access_log.read_line_sha256 !== read.sha256) {
+        return 'the record of fsd-holdout-a1 does not name the read line of the access log';
+    }
+    if (a1.emitted) return 'fsd-holdout-a1 wrote its emission marker: a trade, R or metric may have been seen';
+    if (a1.result) return 'fsd-holdout-a1 wrote its result file';
+    if (a1.runs) return 'fsd-holdout-a1 saved its run folders';
+    if (a1.record.emitted !== false || !RERUNNABLE.includes(a1.record.status)) {
+        return `the record of fsd-holdout-a1 has status ${a1.record.status}: it emitted, so it is final`;
+    }
+    return null;
+}
+
+/**
+ * Which attempt may read now, or a refusal, from the access log and the attempts' files (the ruling, item by item).
+ * @param {{reads: Array, causes: Array}} log  as logState
+ * @param {{a1: Object, a2: Object}} files     as attemptFiles
+ * @returns {{attempt: string, previous?: Object, cause?: Object}}
+ */
+function decideAttempt(log, files) {
+    const [a1, a2] = ATTEMPTS;
+    if (log.reads.length >= 2 || started(files.a2) || log.causes.length >= 2) {
+        fail('THIRD_READ', 'The holdout was read and re-read (or a re-run started): a third read is always refused');
+    }
+    if (log.reads.length === 0) {
+        if (log.causes.length) fail('LOG_INCONSISTENT', 'The access log holds a re-run cause but no read');
+        if (started(files.a1)) {
+            fail('RECORD_MISMATCH', `Files of ${a1} exist but the access log holds no read under the approval id`);
+        }
+        return {attempt: a1};
+    }
+    const read = log.reads[0];
+    const blocker = rerunBlocker(files.a1, read);
+    if (log.causes.length === 0) {
+        if (blocker) fail('READ_SPENT', `The holdout was read (log line ${read.seq}) and is final: ${blocker}`);
+        fail('CAUSE_NOT_LOGGED', `The holdout was read once (log line ${read.seq}) and emitted nothing. A re-run ` +
+            `(${a2}) is allowed only after its cause is logged: --log-rerun-cause "<cause>"`);
+    }
+    const cause = log.causes[0];
+    if (cause.event !== 'rerun-cause' || cause.attempt !== a2 || cause.seq < read.seq) {
+        fail('LOG_INCONSISTENT', `The re-run cause (log line ${cause.seq}) does not follow the read for ${a2}`);
+    }
+    if (blocker) fail('READ_SPENT', `The holdout was read (log line ${read.seq}) and is final: ${blocker}`);
+    return {attempt: a2, previous: files.a1.record, cause};
+}
+
+/** A re-run uses what the first attempt used: frozen commit, code, dataset manifest, configs and sets. */
+function assertSameInputs(previous, now, git) {
+    const differ = (what) => fail('INPUTS_CHANGED', `The re-run must use the first attempt's ${what}`);
+    if (previous.frozen_commit !== now.frozenCommit) differ('frozen commit');
+    try {
+        git(['merge-base', '--is-ancestor', previous.commit, now.head]);
+    } catch (error) {
+        differ(`commit (${previous.commit} is not an ancestor of HEAD)`);
+    }
+    if (codeChanges(git, previous.commit, now.head).length) differ(`code (commit ${previous.commit})`);
+    if (previous.dataset_manifest_sha256 !== now.manifestSha256) differ('dataset manifest sha256');
+    if (JSON.stringify(previous.config_sha256) !== JSON.stringify(now.configSha256)) differ('config hashes');
+    if (previous.preregistration_sha256 !== now.docSha256) differ('pre-registration (sha256)');
+    if (previous.sets_sha256 !== now.setsSha256) differ('holdout sets');
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The holdout checks (section 7 item 3), pure
+// ---------------------------------------------------------------------------------------------------------
+
+/** The trades that count: entered at or after the window start (the boundary) and before its end, with an R. */
+function countedTrades(trades, window) {
+    return trades.filter((t) => finite(t.entry_ms) && t.entry_ms >= window.from && t.entry_ms < window.to &&
+        finite(t.exit_ms) && finite(t.r_multiple));
+}
+
+/**
+ * H1 to H5 of the pooled figures. A check that cannot be computed does not hold, with the reason.
+ * @param {Object} f  {meanR, sharpe, maxDrawdown, randomMedian, halts, errors}
+ */
+function evaluateChecks(f) {
+    const errors = f.errors || {};
+    const check = (id, threshold, value, pass, why) => ({id, threshold, value: finite(value) ? value : null,
+        pass: pass === true, reason: pass === true ? null : why});
+    return [
+        check('H1', 'pooled mean R above 0', f.meanR, finite(f.meanR) && f.meanR > 0,
+            finite(f.meanR) ? `mean R ${f.meanR} is not above 0` : `not computable: ${errors.trades || 'no trade'}`),
+        check('H2', "the combined account's Sharpe ratio above 0", f.sharpe, finite(f.sharpe) && f.sharpe > 0,
+            finite(f.sharpe) ? `Sharpe ratio ${f.sharpe} is not above 0` :
+                `not computable: ${errors.risk || 'the Sharpe ratio is not defined'}`),
+        check('H3', `the combined account's maximum drawdown at most ${MAX_DRAWDOWN * 100}%`, f.maxDrawdown,
+            finite(f.maxDrawdown) && f.maxDrawdown <= MAX_DRAWDOWN,
+            finite(f.maxDrawdown) ? `maximum drawdown ${f.maxDrawdown} is above ${MAX_DRAWDOWN}` :
+                `not computable: ${errors.risk || 'no daily equity'}`),
+        check('H4', 'pooled mean R above the random-entry median (primary model)', f.meanR,
+            finite(f.meanR) && finite(f.randomMedian) && f.meanR > f.randomMedian,
+            finite(f.meanR) && finite(f.randomMedian) ? `mean R ${f.meanR} is not above the random-entry median ` +
+                `${f.randomMedian}` : `not computable: ${errors.baselines || errors.trades || 'no baseline'}`),
+        check('H5', 'no halt in any cell', Array.isArray(f.halts) ? f.halts.length : null,
+            Array.isArray(f.halts) && f.halts.length === 0,
+            Array.isArray(f.halts) ? `halted: ${f.halts.map((h) => `${h.cell} ${h.limit}`).join(', ')}` :
+                'not computable: the halt record could not be read'),
+    ];
+}
+
+/**
+ * The pooled holdout result, in the order of section 7 item 3: not run (no cell has a set, or a cell did not
+ * finish); too few trades to tell (fewer than 30 pooled trades, checked first); consistent when H1 to H5 all hold;
+ * inconsistent otherwise.
+ */
+function classify(f) {
+    if (f.status === 'not_run') return {result: 'not run', failed: [], trades: null, reason: f.reason, checks: []};
+    const checks = evaluateChecks(f);
+    const failed = checks.filter((c) => !c.pass).map((c) => c.id);
+    if (!(f.trades >= MIN_TRADES)) {
+        return {result: 'too few trades to tell', failed, trades: f.trades,
+            reason: `${f.trades} pooled holdout trades, fewer than ${MIN_TRADES}`, checks};
+    }
+    return {result: failed.length ? 'inconsistent' : 'consistent', failed, trades: f.trades, reason: null, checks};
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The figures (after the emission marker, inside the read)
+// ---------------------------------------------------------------------------------------------------------
+
+/** Trades, R and halts per instrument (its two cells together): printed, they decide nothing (section 7 item 3). */
+function perInstrument(cells) {
+    return futuresScore.ROOTS.map((root) => {
+        const own = cells.filter((c) => c.root === root);
+        const rs = own.flatMap((c) => c.counted.map((t) => t.r_multiple));
+        return {root, cells: own.map((c) => c.key), trades: rs.length, total_r: sum(rs),
+            mean_r: rs.length ? sum(rs) / rs.length : null, halts: own.flatMap((c) => c.halts).length};
+    });
+}
+
+/**
+ * H1 to H5 pooled from the finished cells' run folders. Never throws: a figure that cannot be computed is an error,
+ * and its check does not hold. Every bar is read through the guard, inside the open read.
+ */
+function gatherFigures(finished, window, deps, seeds) {
+    const f = {status: 'finished', errors: {}, trades: 0, total_r: null, meanR: null, randomMedian: null,
+        randomP95: null, sharpe: null, maxDrawdown: null, halts: [], cells: [], instruments: []};
+    const cells = [];
+    for (const c of finished) {
+        const halts = c.halt ? [{cell: c.key, limit: c.halt.limit, at: c.halt.at || null}] : [];
+        f.halts.push(...halts);
+        const cell = {key: c.key, root: c.root, candidate: c.candidate, dir: c.dir, halts, counted: [],
+            entered_before: 0};
+        try {
+            const read = deps.runTrades(c.dir);
+            if (!read.check.ok) throw new Error(read.check.detail);
+            cell.counted = countedTrades(read.trades, window);
+            cell.entered_before = read.trades.filter((t) => finite(t.entry_ms) && t.entry_ms < window.from).length;
+        } catch (error) {
+            f.errors.trades = `${c.key}: ${messageOf(error)}`;
+        }
+        cells.push(cell);
+    }
+    const rs = cells.flatMap((c) => c.counted.map((t) => t.r_multiple));
+    f.trades = rs.length;
+    if (!f.errors.trades && rs.length) {
+        f.total_r = sum(rs);
+        f.meanR = f.total_r / rs.length;
+    }
+    if (!f.errors.trades && rs.length) {
+        try {
+            const inputs = cells.filter((c) => c.counted.length).map((c, i) => {
+                const manifest = JSON.parse(fs.readFileSync(path.join(c.dir, 'manifest.json'), 'utf8'));
+                const {bars, rolls} = deps.loadRunBars({config: manifest.config, manifest,
+                    window: {from_ms: Date.parse(manifest.config.from), to_ms: Date.parse(manifest.config.to)}});
+                return {fold: i + 1, bars, rolls, settings: deps.costSettings(manifest.config), trades: c.counted};
+            });
+            const random = deps.stitchRuns(deps.randomEntryPerRun(inputs, seeds), seeds).random_entry;
+            f.randomMedian = random.expectancy_r.distribution.p50;
+            f.randomP95 = random.expectancy_r.distribution.p95;
+        } catch (error) {
+            f.errors.baselines = messageOf(error);
+        }
+    }
+    try {
+        const series = finished.map((c) => {
+            const seg = deps.readRun(c.dir, {}).segment;
+            return {segments: [{from_ms: seg.from_ms, to_ms: seg.to_ms}], returns: seg.returns};
+        });
+        const m = RB.metricsOf(futuresScore.combineAccounts(series), DAYS_PER_YEAR);
+        f.sharpe = m.sharpe.value;
+        f.maxDrawdown = m.max_drawdown.value;
+    } catch (error) {
+        f.errors.risk = messageOf(error);
+    }
+    f.cells = cells.map((c) => ({key: c.key, candidate: c.candidate, trades: c.counted.length,
+        total_r: sum(c.counted.map((t) => t.r_multiple)), entered_before_boundary_not_counted: c.entered_before,
+        halts: c.halts}));
+    f.instruments = perInstrument(cells);
+    return f;
+}
+
+const num = (x, d = 4) => (finite(x) ? x.toFixed(d) : 'n/a');
+
+/** The readable result: the pooled checks, then the per-instrument and per-cell figures (information only). */
+function renderResult(doc) {
+    const c = doc.classification;
+    const failed = c.failed.length && c.result !== 'consistent' ? ` (failed: ${c.failed.join(', ')})` : '';
+    const lines = [`# Futures holdout read ${doc.attempt_id}`, '',
+        `Approval id \`${doc.approval_id}\`, commit \`${doc.commit}\`, window ${doc.window.from} to ${doc.window.to}.`,
+        '', `## Pooled: ${c.result}${failed}`, ''];
+    if (c.result === 'not run') {
+        lines.push(`Not run: ${c.reason}. The holdout is spent and is not read again.`, '');
+        return lines.join('\n');
+    }
+    if (c.result === 'too few trades to tell') lines.push(`${c.reason}: the checks below are information only.`, '');
+    lines.push('| Check | Value | Threshold | Result | Reason |', '|---|---|---|---|---|');
+    for (const k of c.checks) {
+        const verdict = k.pass ? 'holds' : 'FAILS';
+        lines.push(`| ${k.id} | ${num(k.value)} | ${k.threshold} | ${verdict} | ${k.reason || ''} |`);
+    }
+    const f = doc.figures;
+    lines.push('', `Pooled trades entered at or after the boundary: ${f.trades}. Random entry p50 ` +
+        `${num(f.randomMedian)}, p95 ${num(f.randomP95)}.`, '', 'Per instrument (information only):', '',
+    '| Instrument | Trades | Total R | Mean R | Halts |', '|---|---|---|---|---|');
+    for (const i of f.instruments) {
+        lines.push(`| ${i.root} | ${i.trades} | ${num(i.total_r)} | ${num(i.mean_r)} | ${i.halts} |`);
+    }
+    lines.push('', 'The holdout is now spent: it is not read again under this or any other approval id, and nothing ' +
+        'here changes a parameter, a criterion or a sentence of the pre-registration (section 7 item 4).', '');
+    return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The command
+// ---------------------------------------------------------------------------------------------------------
+
+/** Write a JSON file in one step (write a temporary file, then rename it). */
+function writeJsonAtomic(file, doc) {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+}
+
+/** Holds `<recordDir>/.holdout.lock` (O_EXCL) around `work()`, so two invocations cannot run at once. */
+async function withCommandLock(recordDir, work) {
+    fs.mkdirSync(recordDir, {recursive: true});
+    const lock = path.join(recordDir, '.holdout.lock');
+    let fd;
+    try {
+        fd = fs.openSync(lock, 'wx');
+    } catch (error) {
+        if (error.code === 'EEXIST') {
+            fail('LOCKED', `${lock} exists: another holdout command is running, or one crashed. Confirm none runs, ` +
+                'then remove the lock by hand (docs/futures-holdout.md)');
+        }
+        throw error;
+    }
+    try {
+        return await work();
+    } finally {
+        fs.closeSync(fd);
+        fs.unlinkSync(lock);
+    }
+}
+
+/** Route every console line into `buffer` until the returned function restores the console. */
+function holdConsole(buffer) {
+    const names = ['log', 'info', 'warn', 'error', 'debug'];
+    const saved = names.map((n) => console[n]);
+    names.forEach((n) => {
+        console[n] = (...args) => buffer.push(`[${n}] ${args.map(String).join(' ')}`);
+    });
+    return () => names.forEach((n, i) => {
+        console[n] = saved[i];
+    });
+}
+
+/** Everything the command checks before it may read: the freeze, the tree, the sets, the configs, the data. */
+function prepare(o, deps) {
+    const docText = fs.readFileSync(o.docPath, 'utf8');
+    const docSha256 = sha256(docText);
+    const {freeze, head} = assertFrozen({docText, git: deps.git});
+    const sets = readSets(o.sets);
+    const cells = resolveCells({freeze, sets: sets.sets, configDir: o.configDir, window: o.window, run: deps.run});
+    const ready = cells.filter((c) => c.candidate !== null);
+    const ranges = ready.map((c) => checkData(c, freeze.manifestSha256, deps));
+    const configSha256 = Object.fromEntries(cells.map((c) => [c.key, c.sha256]));
+    return {freeze, head, docSha256, sets, cells, ready, ranges, configSha256};
+}
+
+function resolveOptions(options) {
+    const s = seams(options);
+    const repoRoot = s.repoRoot || path.resolve(__dirname, '..', '..');
+    const window = s.window || HOLDOUT_WINDOW;
+    if (!(window.from >= guard.FUTURES_BOUNDARY_MS && window.to > window.from)) {
+        fail('BAD_WINDOW', 'The holdout window must start at or after the boundary and end after it starts');
+    }
+    const git = s.git || ((args) => execFileSync('git', args, {cwd: repoRoot, encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']}));
+    const run = require('../../scripts/backtest/run');
+    const stitched = require('./stitchedscore');
+    const deps = Object.assign({git, run, replayInMemory: run.replayInMemory, writeReplay: run.writeReplay,
+        dataStartMs: futuresRun.dataStartMs, runTrades: require('./score').runTrades,
+        loadRunBars: require('./baselines').loadRunBars, costSettings: require('./baselines').costSettings,
+        randomEntryPerRun: stitched.randomEntryPerRun, stitchRuns: stitched.stitchRuns,
+        readRun: require('./riskbar-read').readRun, process, exit: (code) => process.exit(code)}, s.deps);
+    return {repoRoot, window, deps, sets: options.sets === undefined ? undefined : path.resolve(options.sets),
+        docPath: s.docPath || path.join(repoRoot, DOC_PATH), evalDir: s.evalDir || DEFAULT_EVAL_DIR,
+        recordDir: s.recordDir || path.join(repoRoot, RECORD_DIR), configDir: s.configDir || path.join(repoRoot,
+            CONFIG_DIR), out: s.out || path.join(repoRoot, 'runs'), now: s.now || (() => new Date()),
+        seeds: s.seeds, print: options.print || ((m) => process.stdout.write(`${m}\n`))};
+}
+
+/**
+ * Log the cause of the one re-run in the access log, before the re-run (the ruling). Refused unless the first
+ * attempt read and emitted nothing, and no cause is logged yet.
+ * @param {{cause: string}} options  plus the test seams
+ * @returns {Object} the log line
+ */
+function logRerunCause(options = {}) {
+    const o = resolveOptions(options);
+    const cause = options.cause;
+    if (typeof cause !== 'string' || cause.trim() === '' || cause.length > CAUSE_MAX_LENGTH || /[\r\n]/.test(cause)) {
+        fail('BAD_CAUSE', `The cause must be one line of 1 to ${CAUSE_MAX_LENGTH} characters`);
+    }
+    const docText = fs.readFileSync(o.docPath, 'utf8');
+    parseHoldoutFreeze(docText);
+    const head = o.deps.git(['rev-parse', 'HEAD']).trim();
+    const log = logState(o.evalDir);
+    const files = bothAttempts(o);
+    if (log.causes.length) fail('CAUSE_LOGGED', 'A re-run cause is already logged: there is one re-run at most');
+    if (log.reads.length !== 1 || started(files.a2)) {
+        fail(log.reads.length === 0 ? 'NO_READ' : 'THIRD_READ', `A re-run cause needs exactly one earlier read ` +
+            `(the access log holds ${log.reads.length}) and no started re-run`);
+    }
+    const blocker = rerunBlocker(files.a1, log.reads[0]);
+    if (blocker) fail('READ_SPENT', `No re-run is allowed: ${blocker}`);
+    return guard.logRerunCause({approvalId: APPROVAL_ID, attempt: ATTEMPTS[1], cause},
+        {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: head});
+}
+
+/**
+ * Run the futures holdout read (section 7): the first attempt, or the one re-run the ruling allows.
+ * @param {Object} options
+ * @param {string} options.sets   the holdout sets file the results PR committed (see readSets)
+ * @param {function(string): void} [options.print]
+ * The other options (`repoRoot`, `docPath`, `evalDir`, `recordDir`, `configDir`, `out`, `window`, `git`, `now`,
+ * `deps`, `seeds`) are test seams, honoured only inside a Jest run.
+ * @returns {Promise<{doc: Object, text: string}>}
+ */
+async function runFuturesHoldout(options = {}) {
+    const o = resolveOptions(options);
+    if (o.sets === undefined) fail('BAD_SETS', 'Name the holdout sets file: --sets <file>');
+    return withCommandLock(o.recordDir, () => readOnce(o));
+}
+
+async function readOnce(o) {
+    const deps = o.deps;
+    const log = (m) => o.print(`[futures-holdout] ${m}`);
+    // Up to the guard call nothing is read and only a `pending` record is written: a refusal never spends the read.
+    const p = prepare(o, deps);
+    const files = bothAttempts(o);
+    const decision = decideAttempt(logState(o.evalDir), files);
+    if (decision.previous) {
+        assertSameInputs(decision.previous, {frozenCommit: p.freeze.frozenCommit, head: p.head,
+            manifestSha256: p.freeze.manifestSha256, configSha256: p.configSha256, setsSha256: p.sets.sha256,
+            docSha256: p.docSha256},
+        deps.git);
+    }
+    const attempt = decision.attempt;
+    const paths = filesOf(o.recordDir, o.out, attempt);
+    const range = p.ready.length ? {from: Math.min(...p.ranges.map((r) => r.loadFrom)), to: o.window.to} : null;
+    const record = {kind: 'futures-holdout-record', version: 1, attempt_id: attempt, writer: WRITER,
+        approval_id: APPROVAL_ID, commit: p.head, frozen_commit: p.freeze.frozenCommit,
+        preregistration_sha256: p.docSha256,
+        dataset_manifest_sha256: p.freeze.manifestSha256, config_sha256: p.configSha256,
+        sets: {file: path.relative(o.repoRoot, o.sets).split(path.sep).join('/'), sha256: p.sets.sha256,
+            cells: p.sets.sets},
+        sets_sha256: p.sets.sha256, window: {from: iso(o.window.from), to: iso(o.window.to)},
+        range: range ? {from: iso(range.from), to: iso(range.to)} : null,
+        rerun_of: decision.cause ? {attempt: ATTEMPTS[0], cause: decision.cause.cause, cause_seq: decision.cause.seq,
+            cause_line_sha256: decision.cause.sha256} : null,
+        status: 'pending', emitted: false, started_at: o.now().toISOString(), reads_ended_at: null, ended_at: null,
+        access_log: null, result_sha256: null, error: null};
+    const saveRecord = (change) => writeJsonAtomic(paths.record, Object.assign(record, change));
+    saveRecord({});
+
+    const emit = () => {
+        // The marker first, then the record: from here on the attempt is final
+        fs.writeFileSync(paths.emitted, `${JSON.stringify({attempt, time: o.now().toISOString()})}\n`, {flag: 'wx'});
+        saveRecord({status: 'emitting', emitted: true});
+    };
+    const finish = (figures, cellError) => {
+        const classification = classify(cellError ? {status: 'not_run', reason: cellError} :
+            p.ready.length === 0 ? {status: 'not_run', reason: 'no cell has a holdout set: nothing was read'} :
+                figures);
+        const doc = {kind: 'futures-holdout-result', version: 1, attempt_id: attempt, approval_id: APPROVAL_ID,
+            commit: p.head, window: record.window, created_at: o.now().toISOString(), classification,
+            figures: figures || null};
+        const text = JSON.stringify(doc, null, 2) + '\n';
+        fs.writeFileSync(paths.result, text, {flag: 'wx'});
+        saveRecord({status: 'finished', ended_at: o.now().toISOString(), result_sha256: sha256(text)});
+        const rendered = renderResult(doc);
+        o.print(rendered);
+        log(`Wrote ${paths.result} and ${paths.record}`);
+        return {doc, text: rendered};
+    };
+
+    if (!range) {
+        log('No cell has a holdout set: nothing is read and the guard is not called');
+        saveRecord({status: 'no-read'});
+        emit();
+        return finish(null, null);
+    }
+
+    const held = [];
+    let restore = null;
+    let emitted = false;
+    let stopped = null;
+    const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+    // A signal ends the attempt where it is. Before emission nothing about a result exists outside this process, so
+    // the record says `interrupted` (a re-run may follow, once its cause is logged); after it, the attempt is final.
+    const onSignal = (signal) => {
+        stopped = signal;
+        if (restore) restore();
+        try {
+            saveRecord(emitted ? {status: 'interrupted-after-emission', error: `interrupted by ${signal}`} :
+                {status: 'interrupted', error: `interrupted by ${signal}`, reads_ended_at: o.now().toISOString()});
+        } finally {
+            log(emitted ? 'READ SPENT: interrupted after output began; this attempt is final.' :
+                'Interrupted before any trade, R or metric was printed or saved. Log the cause before any re-run.');
+            deps.exit(2);
+        }
+    };
+    try {
+        return await guard.withFuturesHoldoutRead({from: range.from, to: range.to, approvalId: APPROVAL_ID},
+            {docPath: o.docPath, evalDir: o.evalDir, now: o.now().toISOString(), commitSha: p.head},
+            async (logged) => {
+                const after = logState(o.evalDir);
+                const mine = after.reads[after.reads.length - 1];
+                saveRecord({status: 'reading', access_log: {read_line_seq: logged.seq, read_line_sha256: mine.sha256,
+                    head_before: logged.prev, cause_line_sha256: decision.cause ? decision.cause.sha256 : null}});
+                if (after.reads.length !== ATTEMPTS.indexOf(attempt) + 1 || mine.seq !== logged.seq) {
+                    fail('CONCURRENT_READ', 'Another read under the approval id reached the access log: stopping ' +
+                        'before any bar is read');
+                }
+                log(`Guard call made once: log line ${logged.seq}, ${record.range.from} to ${record.range.to}`);
+                signals.forEach((sig) => deps.process.on(sig, onSignal));
+                const replayed = [];
+                let cellError = null;
+                restore = holdConsole(held);
+                try {
+                    for (const cell of p.ready) {
+                        log(`Replaying ${cell.key} (parameter set ${cell.candidate}) once`);
+                        const state = {connector: null, replayed: 0};
+                        try {
+                            const r = await deps.replayInMemory(cell.config, hashJson(cell.config),
+                                `${attempt}-${cell.key}`, state, {log: () => {}, trialInfo: {trial_id: null,
+                                    writer: WRITER, family: null, note: NO_TRIAL},
+                                git: {commit: p.head, dirty: false}});
+                            replayed.push({cell, r});
+                        } catch (error) {
+                            if (stopped === null) cellError = `${cell.key} did not finish: ${messageOf(error)}`;
+                            break;
+                        }
+                        if (stopped !== null) break;
+                    }
+                } finally {
+                    if (restore) restore();
+                    restore = null;
+                }
+                if (stopped !== null) fail('INTERRUPTED', `Interrupted by ${stopped} before any output`);
+                saveRecord({status: 'replayed', reads_ended_at: o.now().toISOString()});
+                emit();
+                emitted = true;
+                fs.mkdirSync(paths.runs, {recursive: true});
+                fs.writeFileSync(path.join(paths.runs, 'replay-output.log'), held.map((l) => `${l}\n`).join(''));
+                const finished = replayed.map(({cell, r}) => {
+                    const dir = path.join(paths.runs, cell.key);
+                    fs.mkdirSync(dir);
+                    deps.writeReplay(dir, r);
+                    return {key: cell.key, root: cell.root, candidate: cell.candidate, dir, halt: r.result.halt};
+                });
+                const figures = cellError ? null : gatherFigures(finished, o.window, deps, o.seeds);
+                const done = finish(figures, cellError);
+                signals.forEach((sig) => deps.process.removeListener(sig, onSignal));
+                return done;
+            });
+    } catch (error) {
+        signals.forEach((sig) => deps.process.removeListener(sig, onSignal));
+        if (!['pending', 'finished', 'interrupted', 'interrupted-after-emission'].includes(record.status)) {
+            try {
+                saveRecord(emitted ? {status: 'failed-after-emission', error: messageOf(error)} :
+                    {status: 'failed', error: messageOf(error)});
+            } catch (writeError) {
+                log(`Could not update the record (${messageOf(writeError)})`);
+            }
+        }
+        error.readSpent = record.status !== 'pending';
+        throw error;
+    }
+}
+
+/** Exit codes: 1 when refused before the read, 2 when the read was made (or the record shows it). */
+const exitCodeOf = (error) => (error && error.readSpent ? 2 : 1);
+
+module.exports = {
+    runFuturesHoldout, logRerunCause, parseHoldoutFreeze, assertFrozen, readSets, resolveCells, decideAttempt,
+    rerunBlocker, assertSameInputs, logState, attemptFiles, countedTrades, evaluateChecks, classify, gatherFigures,
+    perInstrument, renderResult, holdConsole, exitCodeOf, seams, checkData, FuturesHoldoutError, APPROVAL_ID,
+    ATTEMPTS, WRITER,
+    HOLDOUT_WINDOW, DOC_PATH, CONFIG_DIR, RECORD_DIR, MIN_TRADES, MAX_DRAWDOWN, ALLOWED_CHANGES, CAUSE_MAX_LENGTH,
+};

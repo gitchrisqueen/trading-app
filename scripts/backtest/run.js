@@ -901,7 +901,18 @@ function datedData(config, loadFrom, replayTo, connector) {
         bars_loaded: connector.store.length, manifest_gaps: read.manifest_gaps};
 }
 
-async function replay(config, configHash, id, dir, state, {log, evalDir, trialInfo, git}) {
+/**
+ * Replay a config and write its run folder: `replayInMemory`, then `writeReplay`. Unchanged in what it writes.
+ */
+async function replay(config, configHash, id, dir, state, options) {
+    return writeReplay(dir, await replayInMemory(config, configHash, id, state, options));
+}
+
+/**
+ * Replay a config without writing anything (issue #441: the futures holdout command keeps every trade in memory until
+ * its record exists). Returns {manifest, result}; `writeReplay` writes the run folder from it.
+ */
+async function replayInMemory(config, configHash, id, state, {log, evalDir, trialInfo, git}) {
     const replayFrom = Date.parse(config.from);
     const replayTo = Date.parse(config.to);
     const venue = HistoricalDataConnector.VENUES[config.venue];
@@ -1011,12 +1022,6 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
     }));
     const finished = process.hrtime.bigint();
 
-    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
-    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
-    fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
-    fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
-    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
-
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
         run_id: id,
@@ -1061,6 +1066,16 @@ async function replay(config, configHash, id, dir, state, {log, evalDir, trialIn
             'decisions.json holds the facts of each bracket the engine queued (zone, timeframe, odds ' +
             'enhancers, curve, trend); requests.json holds every order call it made.',
     };
+    return {manifest, result};
+}
+
+/** Write a replay's run folder: the ledger, the order, rejection and decision records, then the manifest. */
+function writeReplay(dir, {manifest, result}) {
+    // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
+    writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
+    fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
+    fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
+    fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return {dir, manifest, result};
 }
@@ -1096,6 +1111,6 @@ if (require.main === module) {
 }
 
 module.exports = {main, parseArgs, normaliseConfig, runFromConfig, parseTime, checkRunId, resolveCosts, engineParams,
-    portableConfig, STRATEGIES, trialInput, replay, createRunDir, RUN_CONFIG_KEYS};
+    portableConfig, STRATEGIES, trialInput, replay, replayInMemory, writeReplay, createRunDir, RUN_CONFIG_KEYS};
 module.exports.checkRun = checkRun;
 module.exports.summariseRun = summariseRun;

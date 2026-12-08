@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+/*
+ * The futures holdout read (docs/go-no-go/preregistration-futures.md section 7; issue #441; docs/futures-holdout.md).
+ * Backtest only: nothing here places an order or talks to an exchange.
+ *
+ *   npm run eval:futures-holdout -- --sets <file>                      # the one read (or the one allowed re-run)
+ *   npm run eval:futures-holdout -- --log-rerun-cause "<one line>"     # log a re-run's cause first
+ *
+ * Exit codes: 0 the read finished and its result is written; 1 refused before any bar was read; 2 the read was made
+ * and did not finish (see the record under eval/futures-holdout/).
+ */
+'use strict';
+
+const holdout = require('../../src/backtest/futuresholdout');
+
+const USAGE = 'usage: --sets <file> | --log-rerun-cause "<cause>"';
+
+function parseArgs(argv) {
+    const args = {};
+    for (let i = 0; i < argv.length; i += 2) {
+        const value = argv[i + 1];
+        if (value === undefined) throw new Error(`Missing value for ${argv[i]} (${USAGE})`);
+        if (argv[i] === '--sets') args.sets = value;
+        else if (argv[i] === '--log-rerun-cause') args.cause = value;
+        else throw new Error(`Unexpected argument: ${argv[i]} (${USAGE})`);
+    }
+    if ((args.sets === undefined) === (args.cause === undefined)) throw new Error(USAGE);
+    return args;
+}
+
+/**
+ * @param {string[]} argv
+ * @param {Object} [options]  tests only: passed to the command (its seams take effect only in a Jest run)
+ * @returns {Promise<number>} the exit code
+ */
+async function main(argv, options = {}) {
+    const print = options.print || ((m) => process.stdout.write(`${m}\n`));
+    let args;
+    try {
+        args = parseArgs(argv);
+    } catch (error) {
+        print(error.message);
+        return 1;
+    }
+    try {
+        if (args.cause !== undefined) {
+            const line = holdout.logRerunCause(Object.assign({}, options, {cause: args.cause}));
+            print(`Logged the re-run cause for ${line.attempt}: access log line ${line.seq}. Record it in the ` +
+                'Decision-Log before the re-run.');
+            return 0;
+        }
+        await holdout.runFuturesHoldout(Object.assign({}, options, {sets: args.sets, print}));
+        return 0;
+    } catch (error) {
+        print(`[futures-holdout] ${error.name || 'Error'}${error.code ? ` ${error.code}` : ''}: ${error.message}`);
+        return holdout.exitCodeOf(error);
+    }
+}
+
+if (require.main === module) {
+    main(process.argv.slice(2)).then((code) => {
+        process.exitCode = code;
+    });
+}
+
+module.exports = {main, parseArgs};

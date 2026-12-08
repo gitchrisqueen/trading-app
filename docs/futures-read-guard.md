@@ -79,7 +79,10 @@ boundary need no id, are not logged and are not range-checked beyond their bound
 
 Each line is JSON: `seq` (1, 2, ...), `time` (ISO, when the read was allowed), `approvalId`, `from` and `to` (ISO, or
 `null` for an open end), `boundary`, `commit` (the 40-character HEAD of the code) and `prev` (the sha256 of the line
-before it, 64 zeros for the first). The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
+before it, 64 zeros for the first). A re-run cause line of the holdout command (issue #441, `logRerunCause`) also has
+`event: "rerun-cause"`, `attempt` (the attempt it opens) and `cause` (one line, at most 500 characters), and `from` and
+`to` are `null`: it records why a re-run happens, not a read. A line with any other `event`, or a cause line that
+breaks these rules, does not verify. The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
 cap is the same 64 characters. Unlike the BTC log, an approval id is not spent by a read: the freeze block, not the
 log, says which ids exist, and one id may appear on many lines.
 
@@ -126,6 +129,24 @@ recorded outside the repo. For the one futures holdout read (#441):
 A line removed in the window then fails step 3, because the count or head no longer matches the comment. In code,
 `checkFuturesLog({ expectedPrefix })` does what `--against` does. Run `--against` against the base branch on any PR
 that touches `eval/`.
+
+## The holdout read: one logged call, then a grant (issue #441)
+
+The holdout command ([futures-holdout.md](futures-holdout.md)) reads several contracts of several cells, several times
+(the replay, then the report's marks, the baselines and the daily series), over one range. So that the read is logged
+once and every load still goes through the guard, `withFuturesHoldoutRead({ from, to, approvalId }, options, work)`
+makes one ordinary guard call for the whole range (both ends required, `to` past the boundary), which appends the one
+line, and then runs `work` with a grant:
+
+- Inside the grant, a call that passes the same approval id for a range wholly inside the logged one (both ends given,
+  `to` after `from`) is allowed without a new line. The freeze block is read again on every such call and must still
+  list the id. Any other call is decided as before.
+- The grant is in memory, ends when `work` ends or throws, and cannot be opened while another is open (`READ_OPEN`).
+  A refused guard call opens none.
+- `activeFuturesGrant()` returns `{ approvalId, fromMs, toMs }` or `null`. `futuresrun.js` passes the id to
+  `loadFuturesBars` only for a range the grant covers; `cmecontinuous.js` builds a series past the boundary only up to
+  the grant's end; and `historicalconnector.js` does not ask the BTC holdout guard about a CME store inside the grant,
+  because the futures guard checked it when it was loaded. Outside the grant all three refuse the holdout as before.
 
 ## Test options
 

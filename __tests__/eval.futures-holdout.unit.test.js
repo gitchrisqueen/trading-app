@@ -1,0 +1,84 @@
+/*
+ * The futures holdout command line, scripts/eval/futures-holdout.js (issue #441): its arguments, its exit codes and the
+ * re-run cause path. The read itself is tested in backtest.futuresholdout.run.unit.test.js. Synthetic fixtures only.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const cli = require('../scripts/eval/futures-holdout');
+const holdout = require('../src/backtest/futuresholdout');
+const {makeSetup, logLines} = require('./fixtures/futures-holdout-setup');
+
+let dir;
+let s;
+
+beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-holdout-cli-'));
+    const dataset = path.join(dir, 'cme');
+    fs.mkdirSync(dataset);
+    fs.writeFileSync(path.join(dataset, 'manifest.json'), '{}');
+    s = makeSetup(dataset, holdout.HOLDOUT_WINDOW, {sets: {'es-daily': null, 'es-hourly': null, 'nq-daily': null,
+        'nq-hourly': null, 'gc-daily': null, 'gc-hourly': null}});
+});
+
+afterEach(() => {
+    fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(s.dir, {recursive: true, force: true});
+});
+
+describe('arguments', () => {
+    test('exactly one of --sets and --log-rerun-cause, each with a value', () => {
+        expect(cli.parseArgs(['--sets', 'x.json'])).toEqual({sets: 'x.json'});
+        expect(cli.parseArgs(['--log-rerun-cause', 'a reboot'])).toEqual({cause: 'a reboot'});
+        expect(() => cli.parseArgs([])).toThrow(/usage/);
+        expect(() => cli.parseArgs(['--sets', 'a', '--log-rerun-cause', 'b'])).toThrow(/usage/);
+        expect(() => cli.parseArgs(['--sets'])).toThrow('Missing value for --sets');
+        expect(() => cli.parseArgs(['--approval-id', 'x'])).toThrow('Unexpected argument: --approval-id');
+    });
+
+    test('a bad argument prints the usage and exits 1', async () => {
+        const printed = [];
+        expect(await cli.main(['--bogus', '1'], {print: (m) => printed.push(m)})).toBe(1);
+        expect(printed[0]).toMatch(/^Unexpected argument: --bogus/);
+    });
+});
+
+describe('exit codes', () => {
+    test('0 when the command finishes (here: no cell has a set, so nothing is read)', async () => {
+        const options = Object.assign({}, s.options);
+        delete options.sets;
+        expect(await cli.main(['--sets', s.paths.sets], options)).toBe(0);
+        expect(s.printed.some((m) => m.includes('## Pooled: not run'))).toBe(true);
+    });
+
+    test('1 for a refusal before the read, with its code', async () => {
+        s.state.status = ' M src/app.js\n';
+        expect(await cli.main(['--sets', s.paths.sets], s.options)).toBe(1);
+        expect(s.printed.pop()).toMatch(/^\[futures-holdout\] FuturesHoldoutError TREE_DIRTY: The tree is not clean/);
+    });
+
+    test('--log-rerun-cause: refused with exit 1 when there was no read; nothing is logged', async () => {
+        expect(await cli.main(['--log-rerun-cause', 'the host rebooted'], s.options)).toBe(1);
+        expect(s.printed.pop()).toMatch(/NO_READ/);
+        expect(logLines(s.paths.evalDir)).toEqual([]);
+    });
+
+    test('--log-rerun-cause after an interrupted first attempt: logged, exit 0', async () => {
+        s.writeSets({'es-daily': 'c01', 'es-hourly': null, 'nq-daily': null, 'nq-hourly': null, 'gc-daily': null,
+            'gc-hourly': null});
+        const killed = Object.assign({}, s.options, {deps: Object.assign({}, s.options.deps, {
+            dataStartMs: () => 0,
+            replayInMemory: async () => {
+                s.proc.emit('SIGTERM', 'SIGTERM');
+                throw new Error('going away');
+            }})});
+        delete killed.sets;
+        expect(await cli.main(['--sets', s.paths.sets], killed)).toBe(2);
+        expect(await cli.main(['--log-rerun-cause', 'the host rebooted'], s.options)).toBe(0);
+        expect(s.printed.pop()).toBe('Logged the re-run cause for fsd-holdout-a2: access log line 2. Record it in ' +
+            'the Decision-Log before the re-run.');
+        expect(logLines(s.paths.evalDir)).toHaveLength(2);
+    });
+});
