@@ -221,6 +221,35 @@ describe('publish.sh --dry-run (#533)', () => {
         expect(publish(t, {DASHBOARD_NODE: clockStub(t, [469, 496])}).alerts).toEqual([]);
     });
 
+    test('a real run meets both window checks on the same path as a dry run, before any real-run step', () => {
+        // The tests never run publish.sh without --dry-run, so the order a real run follows is read from the script:
+        // the run mode branches only in the lines named here, and both window checks come before them.
+        const lines = fs.readFileSync(PUBLISH, 'utf8').split('\n');
+        const at = (re) => lines.findIndex((l) => re.test(l));
+        const all = (re) => lines.map((l, i) => (re.test(l) ? i : -1)).filter((i) => i >= 0);
+        const windows = all(/^\s*in_window && \{ alert 'inside the 07:50-08:15 UTC decision window/);
+        expect(windows).toHaveLength(2);
+        const realOnly = at(/^\s*if \[ "\$dry" -eq 0 \]; then$/);
+        const fetch = at(/^\s*g fetch --quiet --no-tags --prune origin/);
+        const build = at(/^\s*# 4\. One file, no parent/);
+        const pushBranch = at(/^\s*if \[ "\$dry" -eq 1 \]; then$/);
+        const push = at(/push --quiet --force-with-lease=/);
+        const dispatch = at(/gh workflow run pages\.yml/);
+        [realOnly, fetch, build, pushBranch, push, dispatch].forEach((i) => expect(i).toBeGreaterThan(0));
+        expect(windows[0]).toBeLessThan(realOnly);
+        expect(realOnly).toBeLessThan(fetch);
+        expect(fetch).toBeLessThan(windows[1]);
+        expect(windows[1]).toBeLessThan(build);
+        expect(build).toBeLessThan(pushBranch);
+        expect(pushBranch).toBeLessThan(push);
+        expect(push).toBeLessThan(dispatch);
+        // Before the first window check the mode is read only to set it and to refuse DASHBOARD_NOW in a real run.
+        const modeLines = all(/\$dry"? -eq|dry=1/).filter((i) => i < windows[0]).map((i) => lines[i].trim());
+        expect(modeLines).toEqual(['[ "$#" -eq 1 ] && dry=1', '[ "$dry" -eq 1 ] || [ -z "$now" ] ||']);
+        // No early exit with success sits between the checks and the push: every return before it is a refusal.
+        lines.slice(0, push).filter((l) => /\breturn 0\b|\bexit 0\b/.test(l)).forEach((l) => expect(l).toBe(''));
+    });
+
     test('refuses stale sources behind a fresh generated_at, and publishes nothing', () => {
         const t = setUp();
         // Four hours later the watcher, which runs hourly, has not written its status for 4 h 20 min.
