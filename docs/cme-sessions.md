@@ -123,12 +123,34 @@ market order of rule 5.6 stay there.
   **No look-ahead:** `availableFromMs` is 09:30 CT, and `firstHourAt(setup, barTime)` returns null for any bar that
   starts before it. Bars at or after 09:30 CT never enter the value. `isFirstHourFill(fillMs)` is true for a fill at
   or after 08:30 and before 09:30 CT, which is how a trade records `firstHour`; the default mode only records it.
+- **A reconciled calendar is required (issue #456).** `buildSetups(minuteBars, {root, atrBefore, calendar})` takes the
+  result of `reconciledCalendar(sessions, root, {from, to})` from `cmecalendar.js`: the holiday and early-close table
+  of the root checked against the data's own trade dates (`assertReconciled`). It throws when a weekday has no bars and
+  no table entry, or a session is short and not in the table, so an abbreviated or holed day cannot pass as a normal
+  one. The session close of each date comes from the table (`closes`, a CT minute per root), never from the caller:
+  `earlyCloses` is refused. A bar on a date the calendar's data does not have, or on a date the table lists closed for
+  the root, is refused too. A calendar made by hand is refused (`isReconciledCalendar`). The futures run builds one
+  from the trade dates it loaded.
 - **Holidays and early closes.** Section 5 gives a holiday no behaviour, so none is added: a trade date with no RTH
-  bars has no record, and the gap on the next date is measured from the last date that has one. An early close
-  moves the RTH close (and so the next date's prior close) to the early minute through `earlyCloses`, the same map
-  `buildSessionBars` takes. An early close at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap
-  but gives no first-hour range. Section 5 says nothing more. The early-close times the real data shows are in
-  [research/cme-calendar-check.md](research/cme-calendar-check.md); the calendar table holds dates, not times.
+  bars has no record. An abbreviated session moves the RTH close (and so the next date's prior close) to its table
+  close. A session that closes at or before 08:30 CT leaves no RTH; one before 09:30 CT keeps the gap but gives no
+  first-hour range. The closes are the clock times in [research/cme-calendar-check.md](research/cme-calendar-check.md)
+  (the last bar's end in the research-window data): for example 12:15 CT for ES and NQ on the day after Thanksgiving,
+  Christmas Eve and 3 July, 12:00 CT on the other holidays, 08:30 CT on the two days of mourning. Outside the checked
+  window the entry carries the time of the same day in it and stays `verified: false`; each record says so in
+  `calendarVerified`.
+- **The prior close is the true RTH close.** Each record carries `priorCloseTime` (the start of the bar the prior close
+  comes from), `priorRthMinutes` (the RTH bars the prior date had) and `priorRthExpectedMinutes` (390 on a full day,
+  fewer on an abbreviated one). When the prior RTH is truncated or holed (more than `maxMissingMinutes`, default 0,
+  missing) the date has **no gap**: `gap` and `gapDirection` are null and `gapSkipped` is `'prior-rth-incomplete'`. When
+  the calendar has RTH on a weekday between the prior record and this one and the data has no RTH bar that day, the
+  prior close is not from the previous session and `gapSkipped` is `'prior-day-missing'`. A real minute with no trade
+  also prints no bar, so a quiet minute counts as a hole at the default; raise `maxMissingMinutes` only with a reason
+  written down. The record also carries its own `rthMinutes`, `rthExpectedMinutes`, `abbreviated` (the close is before
+  16:00 CT) and `closeMinuteCt`.
+- **A partial first hour has no first-hour setup.** `firstHour` is null, and `firstHourFlag` says why, when the RTH
+  ends before 09:30 CT (`'early-close'`), the first bar is after 08:30 CT (`'late-open'`) or more than
+  `maxMissingMinutes` of the 60 minutes have no bar (`'missing-bars'`). `firstHourMinutes` is the bars it had.
 - **Late open (coordinator ruling 2026-12-08).** A trade date whose first RTH bar starts after 08:35 CT has no gap
   setup: `lateOpen` is true, `gapDirection` is null and `gapCandidate` gives none. A first bar at 08:35 CT exactly
   still counts. The date keeps its record, its first hour and its close, so the next date's prior close is unchanged.
@@ -137,7 +159,9 @@ market order of rule 5.6 stay there.
 
 ```js
 const {buildSetups, dailyAtrBefore, gapCandidate, firstHourAt} = require('./src/backtest/cmesetups');
+const {observedSessions, reconciledCalendar} = require('./src/backtest/cmecalendar');
 const {bars} = buildSessionBars(minuteBars, {timeframes: [1440]});
-const list = buildSetups(minuteBars, {root: 'ES', atrBefore: (d) => dailyAtrBefore(bars[1440], d)});
+const calendar = reconciledCalendar(observedSessions(minuteBars), 'ES');
+const list = buildSetups(minuteBars, {root: 'ES', calendar, atrBefore: (d) => dailyAtrBefore(bars[1440], d)});
 const gap = gapCandidate(list[5], {zones, trend: 'DOWN', allowed: {SELL: true, BUY: false}});
 ```

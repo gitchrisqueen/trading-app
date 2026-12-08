@@ -3,6 +3,8 @@
  */
 
 const setups = require('../src/backtest/cmesetups');
+const {reconciledCalendar} = require('../src/backtest/cmecalendar');
+const {sessionBounds, tradeDate} = require('../src/backtest/cmesessions');
 
 const MIN = 60000;
 const at = (iso) => Date.parse(iso);
@@ -14,6 +16,19 @@ function flat(fromIso, toIso, price, extra = {}) {
         out.push({time: t, open: price, high: price + 0.5, low: price - 0.5, close: price, volume: 1, ...extra});
     }
     return out;
+}
+
+/** A reconciled calendar over the trade dates the bars (or `dates`) fall on, each session running to its close. */
+function calendarFor(bars, root = 'ES', dates = null) {
+    const list = dates || [...new Set(bars.filter((b) => b && Number.isFinite(b.time)).map((b) => tradeDate(b.time))
+        .filter(Boolean))].sort();
+    return reconciledCalendar(list.map((d) => ({tradeDate: d, firstMs: sessionBounds(d).openMs,
+        lastEndMs: sessionBounds(d).closeMs, minutes: 1380})), root);
+}
+
+/** `buildSetups` with the calendar the bars' own trade dates give, unless the options carry one. */
+function build(bars, options = {}) {
+    return setups.buildSetups(bars, {calendar: calendarFor(bars, options.root), ...options});
 }
 
 const atr40 = () => 40;
@@ -36,7 +51,7 @@ describe('RTH window', () => {
         expect(setups.hasGapSetups('GC')).toBe(false);
         expect(setups.rthWindow('GC', '2024-01-09')).toBeNull();
         const bars = [...winterPrior(100), ...winterDay(120)];
-        expect(setups.buildSetups(bars, {root: 'GC', atrBefore: atr40})).toEqual([]);
+        expect(build(bars, {root: 'GC', atrBefore: atr40})).toEqual([]);
     });
 
     test('an early close ends the RTH with the session; one at or before the open leaves none', () => {
@@ -57,7 +72,7 @@ describe('reference prices (rule 5.3)', () => {
         const prior = [...winterPrior(100), ...flat('2024-01-08T21:00:00Z', '2024-01-08T22:00:00Z', 777)];
         prior[prior.length - 61].close = 101.25; // the 14:59 CT bar
         expect(prior[prior.length - 61].time).toBe(at('2024-01-08T20:59:00Z'));
-        const [d1, d2] = setups.buildSetups([...prior, ...winterDay(110)], {root: 'ES', atrBefore: atr40});
+        const [d1, d2] = build([...prior, ...winterDay(110)], {root: 'ES', atrBefore: atr40});
         expect(d1.priorClose).toBeNull();
         expect(d1.gap).toBeNull();
         expect(d1.gapDirection).toBeNull();
@@ -69,7 +84,7 @@ describe('reference prices (rule 5.3)', () => {
     test('with no 08:30 bar the open is the 08:31 bar open and the order follows that bar', () => {
         const day = winterDay(110).slice(1);
         day[0].open = 111;
-        const [, d2] = setups.buildSetups([...winterPrior(100), ...day], {root: 'ES', atrBefore: atr40});
+        const [, d2] = build([...winterPrior(100), ...day], {root: 'ES', atrBefore: atr40});
         expect(d2.open).toBe(111);
         expect(d2.openTime).toBe(at('2024-01-09T14:31:00Z'));
         expect(d2.orderTime).toBe(at('2024-01-09T14:32:00Z'));
@@ -77,7 +92,7 @@ describe('reference prices (rule 5.3)', () => {
 
     test('a first bar at 08:35 CT keeps the gap; at 08:36 CT there is no gap setup; a 08:30 open is normal', () => {
         const from = (hhmmZ) => flat(`2024-01-09T${hhmmZ}:00Z`, '2024-01-09T21:00:00Z', 110);
-        const run = (hhmmZ) => setups.buildSetups([...winterPrior(100), ...from(hhmmZ)],
+        const run = (hhmmZ) => build([...winterPrior(100), ...from(hhmmZ)],
             {root: 'ES', atrBefore: atr40})[1];
         const normal = run('14:30');
         const edge = run('14:35'); // 08:35 CT
@@ -94,62 +109,67 @@ describe('reference prices (rule 5.3)', () => {
 
     test('a late open does not change the prior close of the next date', () => {
         const day2 = flat('2024-01-10T14:40:00Z', '2024-01-10T21:00:00Z', 120);
-        const list = setups.buildSetups([...winterPrior(100), ...flat('2024-01-09T14:36:00Z', '2024-01-09T21:00:00Z',
+        const list = build([...winterPrior(100), ...flat('2024-01-09T14:36:00Z', '2024-01-09T21:00:00Z',
             110), ...day2], {root: 'ES', atrBefore: atr40});
         expect(list[2].priorClose).toBe(110);
         expect(list[2].lateOpen).toBe(true);
     });
 
     test('the order fills at the 08:31 CT bar when the 08:30 bar exists', () => {
-        const [, d2] = setups.buildSetups([...winterPrior(100), ...winterDay(110)], {root: 'ES', atrBefore: atr40});
+        const [, d2] = build([...winterPrior(100), ...winterDay(110)], {root: 'ES', atrBefore: atr40});
         expect(d2.orderTime).toBe(at('2024-01-09T14:31:00Z'));
     });
 
     test('the Sunday evening bars are not RTH and set no open or close', () => {
         const sunday = flat('2024-01-07T23:00:00Z', '2024-01-08T14:30:00Z', 555);
-        const [d1] = setups.buildSetups([...sunday, ...winterPrior(100)], {root: 'ES', atrBefore: atr40});
+        const [d1] = build([...sunday, ...winterPrior(100)], {root: 'ES', atrBefore: atr40});
         expect(d1.tradeDate).toBe('2024-01-08');
         expect(d1.open).toBe(100);
     });
 
     test('a holiday has no bars and no record; the prior close comes from the last day with bars', () => {
-        const friday = flat('2024-01-05T14:30:00Z', '2024-01-05T21:00:00Z', 90);
-        const tuesday = winterDay(95);
-        const list = setups.buildSetups([...friday, ...tuesday], {root: 'ES', atrBefore: atr40});
-        expect(list.map((s) => s.tradeDate)).toEqual(['2024-01-05', '2024-01-09']);
-        expect(list[1].priorTradeDate).toBe('2024-01-05');
+        const friday = flat('2023-12-29T14:30:00Z', '2023-12-29T21:00:00Z', 90);
+        const tuesday = flat('2024-01-02T14:30:00Z', '2024-01-02T21:00:00Z', 95); // 2024-01-01 is New Year's Day
+        const list = build([...friday, ...tuesday], {root: 'ES', atrBefore: atr40});
+        expect(list.map((s) => s.tradeDate)).toEqual(['2023-12-29', '2024-01-02']);
+        expect(list[1].priorTradeDate).toBe('2023-12-29');
         expect(list[1].priorClose).toBe(90);
+        expect(list[1].gapSkipped).toBeNull();
     });
 
     test('an early-close day supplies its own last bar as the prior close', () => {
-        const early = [...flat('2024-11-29T14:30:00Z', '2024-11-29T18:00:00Z', 200),
-            ...flat('2024-11-29T18:00:00Z', '2024-11-29T21:00:00Z', 999)]; // 12:00 to 15:00 CT is after the close
+        const early = [...flat('2024-11-29T14:30:00Z', '2024-11-29T18:15:00Z', 200),
+            ...flat('2024-11-29T18:15:00Z', '2024-11-29T21:00:00Z', 999)]; // after the 12:15 CT close
         const next = flat('2024-12-02T14:30:00Z', '2024-12-02T21:00:00Z', 210);
-        const list = setups.buildSetups([...early, ...next], {root: 'ES', atrBefore: atr40, earlyCloses: {
-            '2024-11-29': 12 * 60}});
+        const list = build([...early, ...next], {root: 'ES', atrBefore: atr40});
+        expect(list[0]).toMatchObject({abbreviated: true, closeMinuteCt: 12 * 60 + 15, rthMinutes: 225,
+            rthExpectedMinutes: 225});
         expect(list[1].priorClose).toBe(200);
+        expect(list[1].priorCloseTime).toBe(at('2024-11-29T18:14:00Z'));
+        expect(list[1].gapSkipped).toBeNull();
     });
 
     test('a short session that ends before the open has no RTH day and is skipped as a prior', () => {
-        const short = flat('2024-11-28T14:00:00Z', '2024-11-28T14:30:00Z', 300); // ends 08:30 CT
-        const list = setups.buildSetups([...flat('2024-11-27T14:30:00Z', '2024-11-27T21:00:00Z', 280), ...short,
-            ...flat('2024-11-29T14:30:00Z', '2024-11-29T21:00:00Z', 290)],
-        {root: 'ES', atrBefore: atr40, earlyCloses: {'2024-11-28': 8 * 60 + 30}});
-        expect(list.map((s) => s.tradeDate)).toEqual(['2024-11-27', '2024-11-29']);
+        // Good Friday 2023-04-07, a jobs-report day: the table closes it at 08:15 CT (13:15Z in summer time)
+        const short = flat('2023-04-07T13:00:00Z', '2023-04-07T13:15:00Z', 300);
+        const list = build([...flat('2023-04-06T13:30:00Z', '2023-04-06T20:00:00Z', 280), ...short,
+            ...flat('2023-04-10T13:30:00Z', '2023-04-10T20:00:00Z', 290)], {root: 'ES', atrBefore: atr40});
+        expect(list.map((s) => s.tradeDate)).toEqual(['2023-04-06', '2023-04-10']);
         expect(list[1].priorClose).toBe(280);
+        expect(list[1].gapSkipped).toBeNull();
     });
 
     test('summer time uses the daylight offset', () => {
         const prior = flat('2024-07-08T13:30:00Z', '2024-07-08T20:00:00Z', 100);
         const day = flat('2024-07-09T13:30:00Z', '2024-07-09T20:00:00Z', 120);
-        const [, d2] = setups.buildSetups([...prior, ...day], {root: 'NQ', atrBefore: atr40});
+        const [, d2] = build([...prior, ...day], {root: 'NQ', atrBefore: atr40});
         expect(d2.openTime).toBe(at('2024-07-09T13:30:00Z'));
         expect(d2.gap).toBe(20);
     });
 });
 
 describe('gap size (rule 5.4)', () => {
-    const run = (open, atr) => setups.buildSetups([...winterPrior(100), ...winterDay(open)],
+    const run = (open, atr) => build([...winterPrior(100), ...winterDay(open)],
         {root: 'ES', atrBefore: () => atr})[1];
 
     test('ATR 40: a gap of 10 is up, 9.99 is none, -10 is down', () => {
@@ -167,7 +187,7 @@ describe('gap size (rule 5.4)', () => {
     });
 
     test('minGapAtr is a parameter', () => {
-        const [, d] = setups.buildSetups([...winterPrior(100), ...winterDay(105)],
+        const [, d] = build([...winterPrior(100), ...winterDay(105)],
             {root: 'ES', atrBefore: atr40, minGapAtr: 0.1});
         expect(d.gapDirection).toBe('UP');
     });
@@ -191,7 +211,7 @@ describe('first hour (rules 5.7 and no look-ahead)', () => {
         day[10].high = 130; // 08:40 CT
         day[59].low = 80; // 09:29 CT, the last minute of the hour
         day[60].high = 999; // 09:30 CT is outside the hour
-        const [d] = setups.buildSetups(day, {root: 'ES', atrBefore: atr40});
+        const [d] = build(day, {root: 'ES', atrBefore: atr40});
         expect(d.firstHour).toMatchObject({open: 110, close: 110, high: 130, low: 80, minutes: 60});
         expect(setups.firstHourAt(d, at('2024-01-09T15:29:00Z'))).toBeNull();
         expect(setups.firstHourAt(d, at('2024-01-09T15:30:00Z'))).toBe(d.firstHour);
@@ -201,8 +221,8 @@ describe('first hour (rules 5.7 and no look-ahead)', () => {
     test('bars at or after 09:30 CT never change the first-hour value', () => {
         const a = winterDay(110);
         const b = winterDay(110).map((x, i) => (i >= 60 ? {...x, high: 5000, low: -5000, close: 1} : x));
-        const [da] = setups.buildSetups(a, {root: 'ES', atrBefore: atr40});
-        const [db] = setups.buildSetups(b, {root: 'ES', atrBefore: atr40});
+        const [da] = build(a, {root: 'ES', atrBefore: atr40});
+        const [db] = build(b, {root: 'ES', atrBefore: atr40});
         expect(db.firstHour).toEqual(da.firstHour);
     });
 
@@ -212,12 +232,18 @@ describe('first hour (rules 5.7 and no look-ahead)', () => {
     });
 
     test('an early close before 09:30 CT leaves no first-hour range, and the gap still stands', () => {
-        const day = flat('2024-11-29T14:30:00Z', '2024-11-29T15:00:00Z', 250); // closes 09:00 CT
-        const prior = flat('2024-11-27T14:30:00Z', '2024-11-27T21:00:00Z', 200);
-        const list = setups.buildSetups([...prior, ...day], {root: 'ES', atrBefore: atr40,
-            earlyCloses: {'2024-11-29': 9 * 60}});
-        expect(list[1].firstHour).toBeNull();
-        expect(list[1].gapDirection).toBe('UP');
+        const rth = setups.rthWindow('ES', '2024-11-29', 9 * 60); // a close the table has no ES day for: direct
+        const day = flat('2024-11-29T14:30:00Z', '2024-11-29T15:00:00Z', 250); // 08:30 to 09:00 CT
+        expect(setups.firstHourOf({rth, bars: day}, 0)).toMatchObject({firstHour: null, flag: 'early-close',
+            minutes: 30});
+    });
+
+    test('a gap stands on a day whose first hour is cut by an 08:35 CT open', () => {
+        const day = flat('2024-01-09T14:35:00Z', '2024-01-09T21:00:00Z', 150); // opens 08:35 CT, not a late open
+        const [, d] = build([...winterPrior(100), ...day], {root: 'ES', atrBefore: atr40});
+        expect(d.firstHour).toBeNull();
+        expect(d.firstHourFlag).toBe('late-open');
+        expect(d.gapDirection).toBe('UP');
     });
 
     test('fills at 08:30 and 09:29 CT are first hour, 09:30 is not, in winter and summer', () => {
@@ -232,9 +258,9 @@ describe('first hour (rules 5.7 and no look-ahead)', () => {
 });
 
 describe('gap into a zone (rule 5.5)', () => {
-    const [, up] = setups.buildSetups([...winterPrior(100), ...winterDay(110)], {root: 'ES', atrBefore: atr40});
-    const [, down] = setups.buildSetups([...winterPrior(100), ...winterDay(90)], {root: 'ES', atrBefore: atr40});
-    const [, none] = setups.buildSetups([...winterPrior(100), ...winterDay(101)], {root: 'ES', atrBefore: atr40});
+    const [, up] = build([...winterPrior(100), ...winterDay(110)], {root: 'ES', atrBefore: atr40});
+    const [, down] = build([...winterPrior(100), ...winterDay(90)], {root: 'ES', atrBefore: atr40});
+    const [, none] = build([...winterPrior(100), ...winterDay(101)], {root: 'ES', atrBefore: atr40});
     const supply = {zoneType: 'supply', proximal: 108, distal: 115};
     const demand = {zoneType: 'demand', proximal: 92, distal: 85};
     const both = {SELL: true, BUY: true};
@@ -286,22 +312,149 @@ describe('gap into a zone (rule 5.5)', () => {
 describe('input checks', () => {
     test('bars must be ascending, on a minute boundary and finite', () => {
         const day = winterDay(110);
-        expect(() => setups.buildSetups([day[1], day[0]], {root: 'ES', atrBefore: atr40})).toThrow(/ascending/);
-        expect(() => setups.buildSetups([{...day[0], time: day[0].time + 5}], {root: 'ES', atrBefore: atr40}))
-            .toThrow(/minute boundary/);
-        expect(() => setups.buildSetups([{...day[0], time: NaN}], {root: 'ES', atrBefore: atr40}))
-            .toThrow(RangeError);
-        expect(() => setups.buildSetups([null], {root: 'ES', atrBefore: atr40})).toThrow(RangeError);
+        const run = (bars) => () => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40,
+            calendar: calendarFor(winterDay(1))});
+        expect(run([day[1], day[0]])).toThrow(/ascending/);
+        expect(run([{...day[0], time: day[0].time + 5}])).toThrow(/minute boundary/);
+        expect(run([{...day[0], time: NaN}])).toThrow(RangeError);
+        expect(run([null])).toThrow(RangeError);
     });
 
     test('atrBefore is required for ES and NQ', () => {
-        expect(() => setups.buildSetups([], {root: 'ES'})).toThrow(/atrBefore/);
+        const calendar = calendarFor(winterDay(1));
+        expect(() => setups.buildSetups([], {root: 'ES', calendar})).toThrow(/atrBefore/);
         expect(() => setups.buildSetups([])).not.toThrow();
         expect(setups.buildSetups([])).toEqual([]);
     });
 
     test('bars in the weekly break are skipped', () => {
         const brk = flat('2024-01-09T22:00:00Z', '2024-01-09T23:00:00Z', 5);
-        expect(setups.buildSetups(brk, {root: 'ES', atrBefore: atr40})).toEqual([]);
+        expect(setups.buildSetups(brk, {root: 'ES', atrBefore: atr40, calendar: calendarFor(winterDay(1))}))
+            .toEqual([]);
+    });
+});
+
+describe('a reconciled calendar is required (issue #456)', () => {
+    const bars = [...winterPrior(100), ...winterDay(110)];
+
+    test('no calendar, a forged one, or one for another root refuses; the caller cannot pass early closes', () => {
+        expect(() => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40})).toThrow(/reconciledCalendar/);
+        const forged = {root: 'ES', hasSession: () => true, entry: () => null, isClosed: () => false,
+            closeMinuteCt: () => 960};
+        expect(() => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40, calendar: forged}))
+            .toThrow(/reconciledCalendar/);
+        expect(() => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40, calendar: calendarFor(bars, 'GC')}))
+            .toThrow(/for ES/);
+        expect(() => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40, calendar: calendarFor(bars),
+            earlyCloses: {'2024-01-09': 720}})).toThrow(/earlyCloses/);
+    });
+
+    test('GC needs no calendar and still has no setup', () => {
+        expect(setups.buildSetups(bars, {root: 'GC', atrBefore: atr40})).toEqual([]);
+    });
+
+    test('a calendar that does not reconcile with the data refuses before any setup is built', () => {
+        // Monday 2024-01-08 has no bars and no table entry
+        const sessions = ['2024-01-05', '2024-01-09'].map((d) => ({tradeDate: d, firstMs: sessionBounds(d).openMs,
+            lastEndMs: sessionBounds(d).closeMs, minutes: 1380}));
+        expect(() => reconciledCalendar(sessions, 'ES')).toThrow(/does not reconcile/);
+    });
+
+    test('bars on a date the calendar does not have, or lists closed, refuse', () => {
+        const other = calendarFor(null, 'ES', ['2024-01-08']);
+        expect(() => setups.buildSetups(bars, {root: 'ES', atrBefore: atr40, calendar: other}))
+            .toThrow(/not in the calendar/);
+        const holiday = flat('2024-01-15T14:30:00Z', '2024-01-15T21:00:00Z', 100); // MLK day is open for ES
+        expect(build(holiday, {root: 'ES', atrBefore: atr40})[0]).toMatchObject({abbreviated: true,
+            closeMinuteCt: 12 * 60});
+        const newYear = flat('2024-01-01T14:30:00Z', '2024-01-01T21:00:00Z', 100); // closed for every root
+        expect(() => build(newYear, {root: 'ES', atrBefore: atr40})).toThrow(/lists closed/);
+    });
+});
+
+describe('the prior close is the true RTH close (issue #456)', () => {
+    const day2 = winterDay(110);
+
+    test('each record carries the prior-close bar time and the prior day RTH minute count', () => {
+        const [d1, d2] = build([...winterPrior(100), ...day2], {root: 'ES', atrBefore: atr40});
+        expect(d2).toMatchObject({priorCloseTime: at('2024-01-08T20:59:00Z'), priorRthMinutes: 390,
+            priorRthExpectedMinutes: 390, rthMinutes: 390, rthExpectedMinutes: 390, abbreviated: false,
+            closeMinuteCt: 16 * 60, gapSkipped: null, gap: 10, calendarVerified: null});
+        expect(d1).toMatchObject({priorCloseTime: null, priorRthMinutes: null, priorRthExpectedMinutes: null});
+    });
+
+    test('a prior day that stops early gives no gap, and says why', () => {
+        const prior = flat('2024-01-08T14:30:00Z', '2024-01-08T20:00:00Z', 100); // last bar 14:00 CT
+        const [, d2] = build([...prior, ...day2], {root: 'ES', atrBefore: atr40});
+        expect(d2).toMatchObject({gap: null, gapDirection: null, gapSkipped: 'prior-rth-incomplete',
+            priorClose: 100, priorRthMinutes: 330, priorRthExpectedMinutes: 390});
+        expect(setups.gapCandidate(d2, {zones: [{zoneType: 'supply', proximal: 100, distal: 120}], trend: 'DOWN',
+            allowed: {SELL: true, BUY: true}})).toBeNull();
+    });
+
+    test('a hole in the prior day gives no gap; maxMissingMinutes lets a named number of minutes through', () => {
+        const prior = winterPrior(100);
+        prior.splice(100, 2); // two minutes missing in the middle
+        const bars = [...prior, ...day2];
+        const strict = build(bars, {root: 'ES', atrBefore: atr40})[1];
+        expect([strict.gapSkipped, strict.priorRthMinutes]).toEqual(['prior-rth-incomplete', 388]);
+        const loose = build(bars, {root: 'ES', atrBefore: atr40, maxMissingMinutes: 2})[1];
+        expect([loose.gapSkipped, loose.gapDirection]).toEqual([null, 'UP']);
+    });
+
+    test('the next date after a skipped one is judged on its own day', () => {
+        const prior = flat('2024-01-08T14:30:00Z', '2024-01-08T20:00:00Z', 100);
+        const day3 = flat('2024-01-10T14:30:00Z', '2024-01-10T21:00:00Z', 130);
+        const [, d2, d3] = build([...prior, ...day2, ...day3], {root: 'ES', atrBefore: atr40});
+        expect([d2.gapSkipped, d3.gapSkipped]).toEqual(['prior-rth-incomplete', null]);
+        expect(d3.gap).toBe(20);
+    });
+
+    test('a day the calendar says traded, with no RTH bars, blocks the next gap', () => {
+        // Day after Thanksgiving 2024 is an abbreviated session; the data has only its evening bars
+        const evening = flat('2024-11-28T23:00:00Z', '2024-11-29T01:00:00Z', 50); // trade date 2024-11-29
+        const before = flat('2024-11-27T14:30:00Z', '2024-11-27T21:00:00Z', 200);
+        const after = flat('2024-12-02T14:30:00Z', '2024-12-02T21:00:00Z', 210);
+        const bars = [...before, ...evening, ...after];
+        const list = build(bars, {root: 'ES', atrBefore: atr40});
+        expect(list.map((s) => s.tradeDate)).toEqual(['2024-11-27', '2024-12-02']);
+        expect(list[1]).toMatchObject({gapSkipped: 'prior-day-missing', gap: null, priorClose: 200});
+    });
+
+    test('an abbreviated prior day that is whole gives a gap; its close is the table close', () => {
+        const mourning = flat('2025-01-09T14:00:00Z', '2025-01-09T14:30:00Z', 100); // ends 08:30 CT: no RTH
+        const before = flat('2025-01-08T14:30:00Z', '2025-01-08T21:00:00Z', 100);
+        const after = flat('2025-01-10T14:30:00Z', '2025-01-10T21:00:00Z', 120);
+        const list = build([...before, ...mourning, ...after], {root: 'NQ', atrBefore: atr40});
+        expect(list.map((s) => [s.tradeDate, s.gapSkipped])).toEqual([['2025-01-08', null], ['2025-01-10', null]]);
+        expect(list[1].gap).toBe(20);
+    });
+});
+
+describe('the first hour must be whole (issue #456)', () => {
+    test('a missing bar inside the hour leaves no range and says so', () => {
+        const day = winterDay(110);
+        day.splice(20, 1);
+        const [d] = build(day, {root: 'ES', atrBefore: atr40});
+        expect([d.firstHour, d.firstHourFlag, d.firstHourMinutes]).toEqual([null, 'missing-bars', 59]);
+        expect(setups.firstHourAt(d, at('2024-01-09T20:00:00Z'))).toBeNull();
+        const [ok] = build(day, {root: 'ES', atrBefore: atr40, maxMissingMinutes: 1});
+        expect(ok.firstHour).toMatchObject({minutes: 59, expectedMinutes: 60});
+        expect(ok.firstHourFlag).toBeNull();
+    });
+
+    test('a whole hour has no flag, and a late first bar is flagged late-open', () => {
+        const [whole] = build(winterDay(110), {root: 'ES', atrBefore: atr40});
+        expect([whole.firstHourFlag, whole.firstHourMinutes]).toEqual([null, 60]);
+        const [late] = build(winterDay(110).slice(1), {root: 'ES', atrBefore: atr40, maxMissingMinutes: 5});
+        expect([late.firstHour, late.firstHourFlag]).toEqual([null, 'late-open']);
+    });
+
+    test('an abbreviated day that ends after 09:30 CT still has a first hour', () => {
+        // Day after Thanksgiving 2024: closes 12:15 CT, so the first hour is whole
+        const day = flat('2024-11-29T14:30:00Z', '2024-11-29T18:15:00Z', 250);
+        const [d] = build(day, {root: 'ES', atrBefore: atr40});
+        expect(d.firstHour).toMatchObject({minutes: 60});
+        expect(d.rthExpectedMinutes).toBe(225);
     });
 });

@@ -104,7 +104,8 @@ and any notice for the gold halt on 2020-06-30.
   applies to ES and NQ only. `expectedDayTable(from, to, root)` keeps the entries of one root, and `futuresrun.js`
   passes the root. `verified: true` for an entry whose date is in the window above and whose behaviour the data shows
   for every root it names; false outside the window, and false for 2020-06-30, whose cause no CME notice explains.
-  The early-close clock times above are findings in this document; the table holds no time.
+  The early-close clock times above are findings in this document. Issue #456 later put them in the table as
+  `closes` (a CT minute per root), so setup detection reads them there.
 - `cmecontracts.js`: `PRODUCTS[root].verified` is true for tick size, tick value and point value. New
   `rollAnchorVerified: false`: the roll anchors (last trading day, gold first notice day) were not checked here.
 - `cmecontinuous.js`: `UNIT_OF_MEASURE.GC` is `TRYOZ`.
@@ -120,7 +121,8 @@ No value the futures pre-registration fixes changes: tick sizes, point values an
 table (2 ticks is USD 25.00 for ES, 10.00 for NQ and 20.00 for GC) match the definitions, and the holiday rule it
 cites (`assertReconciled` passes on the research window) now holds. Two things the freeze text may want to mention:
 holiday sessions are abbreviated, not closed, so a trade date's daily bar on a holiday is shorter than 23 hours
-(`buildSessionBars` takes the close from `earlyCloses`, which the caller supplies; #456 wires it), and the gold unit
+(`buildSessionBars` takes the close from `earlyCloses`, which the caller supplies; setup detection takes it from
+the table, issue #456), and the gold unit
 code was corrected from `OZT` to `TRYOZ`.
 
 ## Left open
@@ -129,5 +131,6 @@ code was corrected from `OZT` to `TRYOZ`.
   CME notice was found, so the table entry stays unverified.
 - Roll anchors (ES and NQ last trading day, gold first notice day) are rule-derived; the definitions carry an
   expiration but no first notice day.
-- Early-close clock times are not in the code. #456 needs them to build `earlyCloses` for setup detection; it can take
-  them from the table above and should re-run the script after any change.
+- Early-close clock times were not in the code when this was written. Issue #456 added them to the table as `closes`
+  and `buildSetups` reads them from a reconciled calendar. They are the last bar's end in the data, so a halt a minute
+  or two later than the last trade would read a minute or two early; re-run the script after any change.

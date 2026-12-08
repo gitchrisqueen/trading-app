@@ -275,6 +275,86 @@ describe('expected holidays and early closes', () => {
     });
 });
 
+describe('session closes of the expected days (issue #456)', () => {
+    const find = (date) => calendar.expectedDays(Number(date.slice(0, 4))).find((e) => e.date === date);
+    const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+    const closes = (date) => Object.fromEntries(Object.entries(find(date).closes).map(([r, m]) => [r, clock(m)]));
+
+    test('the clock times of docs/research/cme-calendar-check.md are in the table, CT, per root', () => {
+        expect(closes('2024-01-15')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // Martin Luther King Jr. Day
+        expect(closes('2021-01-18')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // gold 12:00 up to 2021
+        expect(closes('2025-07-04')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // gold 12:00 on 4 July 2025
+        expect(closes('2024-07-04')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'});
+        expect(closes('2024-06-19')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // Juneteenth
+        expect(closes('2023-11-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // day after Thanksgiving
+        expect(closes('2024-11-29')).toEqual({ES: '12:15', NQ: '12:15', GC: '13:45'});
+        expect(closes('2024-12-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // Christmas Eve
+        expect(closes('2024-07-03')).toEqual({ES: '12:15', NQ: '12:15'}); // 3 July: ES and NQ only
+        expect(closes('2023-04-07')).toEqual({ES: '08:15', NQ: '08:15'}); // Good Friday, jobs-report day
+        expect(closes('2018-12-05')).toEqual({ES: '08:30', NQ: '08:30'}); // national day of mourning
+        expect(closes('2025-01-09')).toEqual({ES: '08:30', NQ: '08:30'});
+        expect(closes('2020-06-30')).toEqual({GC: '09:11'}); // the unexplained gold halt
+    });
+
+    test('a closed holiday has no close, and every close is before the 16:00 CT regular close', () => {
+        expect(find('2024-12-25').closes).toEqual({});
+        expect(find('2024-03-29').closes).toEqual({}); // Good Friday, closed
+        for (let y = 2018; y <= 2026; y++) {
+            for (const e of calendar.expectedDays(y)) {
+                for (const m of Object.values(e.closes)) expect(m).toBeLessThan(16 * 60);
+            }
+        }
+    });
+});
+
+describe('the reconciled calendar (issue #456)', () => {
+    const full = (date, closeMinuteCt = 960) => {
+        const b = sessions.sessionBounds(date, closeMinuteCt);
+        return {tradeDate: date, firstMs: b.openMs, lastEndMs: b.closeMs, minutes: 1000};
+    };
+
+    test('answers per date: data, closed, and the session close (16:00 CT without an entry)', () => {
+        const cal = calendar.reconciledCalendar([full('2024-11-26'), full('2024-11-27'),
+            full('2024-11-29', 12 * 60 + 15), full('2024-12-02')], 'ES');
+        expect(calendar.isReconciledCalendar(cal)).toBe(true);
+        expect(cal.root).toBe('ES');
+        expect(cal.hasSession('2024-11-27')).toBe(true);
+        expect(cal.hasSession('2024-11-28')).toBe(false);
+        expect(cal.isClosed('2024-11-28')).toBe(false); // Thanksgiving trades an abbreviated session
+        expect(cal.closeMinuteCt('2024-11-28')).toBe(12 * 60);
+        expect(cal.closeMinuteCt('2024-11-29')).toBe(12 * 60 + 15);
+        expect(cal.closeMinuteCt('2024-11-27')).toBe(16 * 60);
+        expect(cal.entry('2024-11-29')).toMatchObject({name: 'Day after Thanksgiving', verified: true});
+        expect(cal.entry('2024-11-27')).toBeNull();
+    });
+
+    test('a date the root is closed on is closed, and a forged object is not a reconciled calendar', () => {
+        const cal = calendar.reconciledCalendar([full('2024-12-23'), full('2024-12-24', 12 * 60 + 15),
+            full('2024-12-26')], 'NQ');
+        expect(cal.isClosed('2024-12-25')).toBe(true);
+        expect(cal.closeMinuteCt('2024-12-25')).toBe(16 * 60);
+        expect(calendar.isReconciledCalendar({...cal})).toBe(false);
+        expect(calendar.isReconciledCalendar(null)).toBe(false);
+    });
+
+    test('refuses a data set that does not reconcile, an unknown root and no sessions', () => {
+        expect(() => calendar.reconciledCalendar([full('2024-03-12'), full('2024-03-14')], 'ES'))
+            .toThrow(/does not reconcile.*2024-03-13/);
+        expect(() => calendar.reconciledCalendar([full('2024-03-12', 600)], 'ES')).toThrow(/short session not in/);
+        expect(() => calendar.reconciledCalendar([full('2024-03-12')], 'ZB')).toThrow(RangeError);
+        expect(() => calendar.reconciledCalendar([], 'ES')).toThrow(/no trade date/);
+    });
+
+    test('with a range, a session cut by its edge is not checked', () => {
+        const openMs = sessions.sessionBounds('2024-03-13').openMs;
+        const cut = [full('2024-03-12'), {...full('2024-03-13'), lastEndMs: openMs + 3600000}];
+        expect(() => calendar.reconciledCalendar(cut, 'ES')).toThrow(/short session not in the table: 2024-03-13/);
+        const to = openMs + 3600000;
+        expect(calendar.reconciledCalendar(cut, 'ES', {from: sessions.sessionBounds('2024-03-12').openMs, to})
+            .hasSession('2024-03-13')).toBe(true);
+    });
+});
+
 describe('trading days from the data, checked against the table', () => {
     const table = calendar.expectedDayTable(2024, 2024);
     /** A regular trade day's bars: 10 minutes at the open and 10 minutes ending at the 16:00 CT close. */

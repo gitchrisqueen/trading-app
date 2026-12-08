@@ -10,7 +10,8 @@
 
 const {backAdjust} = require('../src/backtest/backadjust');
 const {alignToTicks} = require('../src/backtest/datedrun');
-const {ctToUtc, isoDate} = require('../src/backtest/cmesessions');
+const {ctToUtc, isoDate, sessionBounds} = require('../src/backtest/cmesessions');
+const {reconciledCalendar} = require('../src/backtest/cmecalendar');
 const HistoricalDataConnector = require('../src/backtest/historicalconnector');
 const {runBacktest} = require('../src/backtest/runner');
 const {tradesToCsv} = require('../src/backtest/walkforward');
@@ -19,6 +20,14 @@ const futuresRun = require('../src/backtest/futuresrun');
 
 const MIN = 60000;
 const DAY = 86400000;
+const RTH = Array.from({length: 390}, (_, i) => 510 + i);
+
+/** The reconciled calendar of the trade dates a series has, each session running to its 16:00 CT close. */
+function calendarOf(s, root = 'ES') {
+    const dates = [...new Set([...s.time].map((t) => isoDate(t - 8 * 3600000)))].sort();
+    return reconciledCalendar(dates.map((d) => ({tradeDate: d, firstMs: sessionBounds(d).openMs,
+        lastEndMs: sessionBounds(d).closeMs, minutes: 1380})), root);
+}
 
 /** One trade date's RTH bars at the CT minutes given, at a price (each bar 2 points high and low). */
 function day(date, minutes, price) {
@@ -28,7 +37,7 @@ function day(date, minutes, price) {
 }
 
 /**
- * Fifteen trade dates from 2024-01-02 (2024-01-15 is a holiday) with bars at 08:30, 08:31 and 14:59 CT at 100,
+ * Fifteen trade dates from 2024-01-02 (2024-01-15 is a holiday) with every RTH minute, 08:30 to 14:59 CT, at 100,
  * then 2024-01-24 opening at 110: a gap of 10 over a daily ATR of 4, so a gap up (0.25 x ATR is 1). One contract, no
  * roll.
  */
@@ -38,10 +47,10 @@ function series() {
     for (let ms = Date.UTC(2024, 0, 2); n < 15; ms += DAY) {
         const dow = new Date(ms).getUTCDay();
         if (dow === 0 || dow === 6 || isoDate(ms) === '2024-01-15') continue;
-        bars.push(...day(isoDate(ms), [510, 511, 899], 100));
+        bars.push(...day(isoDate(ms), RTH, 100));
         n++;
     }
-    bars.push(...day('2024-01-24', [510, 511, 899], 110));
+    bars.push(...day('2024-01-24', RTH, 110));
     const col = (k) => Float64Array.from(bars.map((b) => b[k]));
     const store = {length: bars.length, time: col('time'), open: col('open'), high: col('high'), low: col('low'),
         close: col('close'), volume: col('volume')};
@@ -50,7 +59,7 @@ function series() {
 
 describe('the setups of a futures run', () => {
     test('ES: one record per trade date keyed by its order time, the last one a gap up', () => {
-        const setups = futuresRun.gapSetups(series(), 'ES');
+        const setups = futuresRun.gapSetups(series(), 'ES', calendarOf(series()));
         const last = [...setups.values()].pop();
         const open = ctToUtc(2024, 0, 24, 510);
         expect(last).toMatchObject({tradeDate: '2024-01-24', openTime: open, orderTime: open + MIN, open: 110,
@@ -60,13 +69,24 @@ describe('the setups of a futures run', () => {
         expect([...setups.values()][0].gapDirection).toBeNull();
     });
 
+    test('a prior day cut short gives no gap, and the record says how many minutes it had', () => {
+        const s = series();
+        const keep = [...s.time].map((t) => t < ctToUtc(2024, 0, 23, 14 * 60) || t >= ctToUtc(2024, 0, 24, 0));
+        const cut = (a) => Float64Array.from([...a].filter((_, i) => keep[i]));
+        const short = {...s, length: cut(s.time).length, time: cut(s.time), open: cut(s.open), high: cut(s.high),
+            low: cut(s.low), close: cut(s.close), volume: cut(s.volume)};
+        const last = [...futuresRun.gapSetups(short, 'ES', calendarOf(short)).values()].pop();
+        expect(last).toMatchObject({tradeDate: '2024-01-24', gap: null, gapDirection: null,
+            gapSkipped: 'prior-rth-incomplete', priorRthMinutes: 330, priorRthExpectedMinutes: 390});
+    });
+
     test('GC has no RTH, so no setup (P14)', () => {
-        expect(futuresRun.gapSetups(series(), 'GC').size).toBe(0);
+        expect(futuresRun.gapSetups(series(), 'GC', null).size).toBe(0);
     });
 
     test('the connector hands a setup to the engine only at its order time', () => {
         const s = series();
-        s.gapSetups = futuresRun.gapSetups(s, 'ES');
+        s.gapSetups = futuresRun.gapSetups(s, 'ES', calendarOf(s));
         s.rollOpens = {};
         const c = new futuresRun.FuturesConnector({instrument: 'ES-DATED', instrumentSpec: futuresRun.runSpec('ES'),
             timeframes: [15], replayFrom: s.time[0], series: s, venue: HistoricalDataConnector.VENUES.cme,

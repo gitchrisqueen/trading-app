@@ -133,7 +133,10 @@ Under `scoreMode: 'ota'`, an ES or NQ run also takes the opening-gap fade of T28
 parameters of the pre-registration (section 3): P11 the gap from the prior RTH close to the RTH open, P12 at least 0.25
 times the daily ATR(14), P13 not against the ITF trend, P14 none for GC, P20 RTH 08:30 to 15:00 CT, P22 a market order
 at any score of 8 or more. `cmesetups.buildSetups` reads the setups from the series the engine sees (adjusted prices)
-and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar.
+and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar. The run passes the
+reconciled calendar of the root (the table checked against the loaded trade dates), so session closes come from the
+table. A date whose prior RTH is truncated or holed has no gap, and a date with a partial first hour has no first-hour
+range (`gapSkipped`, `firstHourFlag`; [cme-sessions.md](cme-sessions.md)).
 
 - After every 1-minute bar the runner asks the engine (`onMinuteClose`). Only the futures connector offers setups
   (`getGapSetup`), so no other run calls it. A setup is offered once, at its `orderTime`: never later in the day.

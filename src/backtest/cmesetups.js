@@ -16,16 +16,34 @@
  *     08:35 CT (`lateOpen`; coordinator ruling 2026-12-08): that date has no gap direction and no gap candidate.
  *   - First hour: 08:30 to 09:30 CT. Its range is known only from the bar that starts at 09:30 CT (no look-ahead).
  *
+ * Calendar (issue #456). `buildSetups` takes a reconciled calendar (`reconciledCalendar` of `cmecalendar.js`: the
+ * holiday and early-close table checked against the data's trade dates) and reads each date's session close from it,
+ * never from the caller. Each record says how complete its RTH was and which prior close its gap used:
+ *   - `priorCloseTime` is the start of the bar the prior close is read from; `priorRthMinutes` and
+ *     `priorRthExpectedMinutes` count the prior day's RTH bars against the minutes its RTH should have (390 on a full
+ *     day, fewer on an abbreviated one). The prior close is the true RTH close only when the two agree.
+ *   - A prior day whose RTH is truncated or holed (more than `maxMissingMinutes`, default 0, short) gives no gap: `gap`
+ *     and `gapDirection` are null and `gapSkipped` is 'prior-rth-incomplete'. A date the calendar says traded RTH
+ *     between the prior date and this one, with no RTH bars, gives 'prior-day-missing'. A late open keeps `gap` and
+ *     has `lateOpen` set, as before.
+ *   - A first hour that is partial (an early close before 09:30 CT, a late open, missing bars) gives no `firstHour`;
+ *     `firstHourFlag` says which ('early-close', 'late-open', 'missing-bars').
+ *   - `abbreviated` is true when the date's session close is before 16:00 CT; `calendarVerified` is the table's
+ *     `verified` for that date (null when the date has no entry).
+ *
  * The strategy reads the setups through `buildSetups` (one record per trade date), `gapCandidate` (the fade of rule
  * 5.5), `firstHourAt` (the range, gated by time) and `isFirstHourFill` (rule 5.7). Scoring, the 8-point test, the
  * resting-limit check and every order stay with the `ota` mode; nothing here places or sizes an order.
  */
 'use strict';
 
-const {ctFields, ctToUtc, tradeDate, parseTradeDate, sessionBounds, CLOSE_MINUTE_CT} = require('./cmesessions');
+const {ctFields, ctToUtc, tradeDate, parseTradeDate, sessionBounds, isoDate, CLOSE_MINUTE_CT} =
+    require('./cmesessions');
+const {isReconciledCalendar} = require('./cmecalendar');
 const candles = require('../engine/candles');
 
 const MINUTE_MS = 60000;
+const DAY_MS = 86400000;
 const RTH_OPEN_MINUTE_CT = 8 * 60 + 30;
 const RTH_CLOSE_MINUTE_CT = 15 * 60;
 const FIRST_HOUR_END_MINUTE_CT = 9 * 60 + 30;
@@ -77,8 +95,12 @@ function classifyGap(gap, atr, minGapAtr) {
     return null;
 }
 
-/** Group the 1-minute bars by trade date, keeping only those inside the RTH window of that date. */
-function rthBarsByDate(root, minuteBars, earlyCloses) {
+/**
+ * Group the 1-minute bars by trade date, keeping only those inside the RTH window of that date. The window's close
+ * comes from the calendar. A bar on a trade date the calendar's data does not have, or on a date the calendar says the
+ * root is closed, is refused: the calendar was reconciled against other data.
+ */
+function rthBarsByDate(root, minuteBars, calendar) {
     const byDate = new Map();
     let last = -Infinity;
     for (const bar of minuteBars) {
@@ -90,7 +112,11 @@ function rthBarsByDate(root, minuteBars, earlyCloses) {
         if (!date) continue;
         let day = byDate.get(date);
         if (!day) {
-            day = {rth: rthWindow(root, date, earlyCloses[date]), bars: []};
+            if (!calendar.hasSession(date)) throw new RangeError(`trade date ${date} is not in the calendar's data`);
+            if (calendar.isClosed(date)) {
+                throw new RangeError(`${root} has bars on ${date}, which the calendar lists closed`);
+            }
+            day = {rth: rthWindow(root, date, calendar.closeMinuteCt(date)), bars: []};
             byDate.set(date, day);
         }
         if (day.rth && bar.time >= day.rth.openMs && bar.time < day.rth.closeMs) day.bars.push(bar);
@@ -98,49 +124,98 @@ function rthBarsByDate(root, minuteBars, earlyCloses) {
     return byDate;
 }
 
-function firstHourOf(day) {
+/**
+ * The first-hour range of a day and its flag. The range is built only from a full first hour: a partial one (the RTH
+ * ends before 09:30 CT, the first bar is late, or more than `maxMissing` minutes are missing) gives null.
+ */
+function firstHourOf(day, maxMissing) {
     const {rth, bars} = day;
     const inHour = bars.filter((b) => b.time < rth.firstHourEndMs);
-    if (!rth.firstHourComplete || inHour.length === 0) return null;
-    return Object.freeze({
+    const expected = (rth.firstHourEndMs - rth.openMs) / MINUTE_MS;
+    let flag = null;
+    if (!rth.firstHourComplete) flag = 'early-close';
+    else if (inHour.length === 0 || inHour[0].time > rth.openMs) flag = 'late-open';
+    else if (expected - inHour.length > maxMissing) flag = 'missing-bars';
+    const firstHour = flag === null ? Object.freeze({
         open: inHour[0].open, close: inHour[inHour.length - 1].close,
         high: Math.max(...inHour.map((b) => b.high)), low: Math.min(...inHour.map((b) => b.low)),
-        availableFromMs: rth.firstHourEndMs, minutes: inHour.length, expectedMinutes: 60
-    });
+        availableFromMs: rth.firstHourEndMs, minutes: inHour.length, expectedMinutes: expected
+    }) : null;
+    return {firstHour, flag, minutes: inHour.length};
+}
+
+/** True when the calendar has the root trading RTH on `date` (not closed, and not ending by 08:30 CT). */
+function expectsRth(root, date, calendar) {
+    return !calendar.isClosed(date) && rthWindow(root, date, calendar.closeMinuteCt(date)) !== null;
+}
+
+/** The weekdays strictly between two trade dates on which the calendar has RTH but the data has none. */
+function missingRthBetween(root, priorDate, date, calendar, seen) {
+    const out = [];
+    for (let ms = parseTradeDate(priorDate) + DAY_MS; ms < parseTradeDate(date); ms += DAY_MS) {
+        const d = isoDate(ms);
+        const dow = new Date(ms).getUTCDay();
+        if (dow !== 0 && dow !== 6 && !seen.has(d) && expectsRth(root, d, calendar)) out.push(d);
+    }
+    return out;
 }
 
 /**
  * One setup record per trade date that has RTH bars, ascending. `priorClose` and `gap` are null on the first
  * such date. `atr` is `atrBefore(date)`, the daily ATR known at the prior session's close, or null.
  * @param {Array<{time,open,high,low,close}>} minuteBars 1-minute bars, `time` the bar start, ascending
- * @param {{root: string, atrBefore: function(string): (number|null), earlyCloses?: Object<string, number>,
- *   minGapAtr?: number}} options `root` is 'ES' or 'NQ'; `earlyCloses` maps a trade date to its close as a CT minute
- * @returns {Array<Object>} `{tradeDate, openTime, open, orderTime, priorTradeDate, priorClose, gap, atr, gapDirection,
- *   lateOpen, firstHour}`; `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves
- *   `gapDirection` null; `orderTime` is when a gap market order would fill (the bar after the open bar), `firstHour`
- *   is null on a day without a full first hour
+ * @param {{root: string, atrBefore: function(string): (number|null), calendar: Object, minGapAtr?: number,
+ *   maxMissingMinutes?: number}} options `root` is 'ES' or 'NQ'; `calendar` is a `reconciledCalendar` result for the
+ *   same root and data (required: the session closes come from it, and `earlyCloses` is refused);
+ *   `maxMissingMinutes` (default 0) is how many RTH or first-hour minutes may lack a bar
+ * @returns {Array<Object>} `{tradeDate, openTime, open, orderTime, priorTradeDate, priorClose, priorCloseTime,
+ *   priorRthMinutes, priorRthExpectedMinutes, gap, gapSkipped, atr, gapDirection, lateOpen, rthMinutes,
+ *   rthExpectedMinutes, abbreviated, closeMinuteCt, calendarVerified, firstHour, firstHourFlag, firstHourMinutes}`;
+ *   `lateOpen` is true when the first RTH bar starts after 08:35 CT, which leaves `gapDirection` null; `orderTime` is
+ *   when a gap market order would fill (the bar after the open bar); `firstHour` is null on a day without a full
+ *   first hour; `gapSkipped` is null, 'prior-rth-incomplete' or 'prior-day-missing' (see the file header)
  */
-function buildSetups(minuteBars, {root, atrBefore, earlyCloses = {}, minGapAtr = DEFAULT_MIN_GAP_ATR} = {}) {
+function buildSetups(minuteBars, {root, atrBefore, calendar, earlyCloses, minGapAtr = DEFAULT_MIN_GAP_ATR,
+    maxMissingMinutes = 0} = {}) {
     if (!hasGapSetups(root)) return [];
+    if (earlyCloses !== undefined) throw new TypeError('earlyCloses is not an option: the calendar gives the closes');
+    if (!isReconciledCalendar(calendar) || calendar.root !== root) {
+        throw new TypeError(`calendar must be a reconciledCalendar result for ${root}`);
+    }
     if (typeof atrBefore !== 'function') throw new TypeError('atrBefore must be a function (date) => number|null');
     const out = [];
     let prior = null;
-    for (const [date, day] of [...rthBarsByDate(root, minuteBars, earlyCloses).entries()]
-        .sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const byDate = rthBarsByDate(root, minuteBars, calendar);
+    const seen = new Set([...byDate.entries()].filter(([, day]) => day.bars.length > 0).map(([date]) => date));
+    for (const [date, day] of [...byDate.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
         if (day.bars.length === 0) continue;
         const first = day.bars[0];
         const last = day.bars[day.bars.length - 1];
         const atr = atrBefore(date);
         const lateOpen = ctFields(first.time).minute > LATE_OPEN_MINUTE_CT;
-        const gap = prior ? first.open - prior.close : null;
+        const expected = (day.rth.closeMs - day.rth.openMs) / MINUTE_MS;
+        const complete = expected - day.bars.length <= maxMissingMinutes;
+        let skipped = null;
+        if (prior && !prior.complete) skipped = 'prior-rth-incomplete';
+        else if (prior && missingRthBetween(root, prior.date, date, calendar, seen).length) {
+            skipped = 'prior-day-missing';
+        }
+        const gap = prior && !skipped ? first.open - prior.close : null;
+        const hour = firstHourOf(day, maxMissingMinutes);
+        const entry = calendar.entry(date);
+        const closeMinute = calendar.closeMinuteCt(date);
         out.push(Object.freeze({
             tradeDate: date, openTime: first.time, open: first.open, orderTime: first.time + MINUTE_MS,
-            priorTradeDate: prior ? prior.date : null, priorClose: prior ? prior.close : null, gap,
+            priorTradeDate: prior ? prior.date : null, priorClose: prior ? prior.close : null,
+            priorCloseTime: prior ? prior.closeTime : null, priorRthMinutes: prior ? prior.minutes : null,
+            priorRthExpectedMinutes: prior ? prior.expected : null, gap, gapSkipped: skipped,
             atr: Number.isFinite(atr) ? atr : null,
             gapDirection: gap === null || lateOpen ? null : classifyGap(gap, atr, minGapAtr), lateOpen,
-            firstHour: firstHourOf(day)
+            rthMinutes: day.bars.length, rthExpectedMinutes: expected, abbreviated: closeMinute < CLOSE_MINUTE_CT,
+            closeMinuteCt: closeMinute, calendarVerified: entry ? entry.verified : null,
+            firstHour: hour.firstHour, firstHourFlag: hour.flag, firstHourMinutes: hour.minutes
         }));
-        prior = {date, close: last.close};
+        prior = {date, close: last.close, closeTime: last.time, minutes: day.bars.length, expected, complete};
     }
     return out;
 }
@@ -180,4 +255,4 @@ function gapCandidate(setup, {zones, trend, allowed}) {
 
 module.exports = {RTH_OPEN_MINUTE_CT, RTH_CLOSE_MINUTE_CT, FIRST_HOUR_END_MINUTE_CT, LATE_OPEN_MINUTE_CT,
     DEFAULT_MIN_GAP_ATR, GAP, SIDE,
-    hasGapSetups, rthWindow, dailyAtrBefore, buildSetups, firstHourAt, isFirstHourFill, gapCandidate};
+    hasGapSetups, rthWindow, dailyAtrBefore, buildSetups, firstHourOf, firstHourAt, isFirstHourFill, gapCandidate};
