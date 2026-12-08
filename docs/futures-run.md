@@ -64,8 +64,11 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
    trading day (ES, NQ: the CT date of the definition's expiration) or from first notice day (GC: the last business day
    of the month before the contract month, rule-derived from the same holiday table: to verify).
-5. **Builds the series.** `continuousSeries` back-adjusts by the reference-minute gap (no look-ahead). Raw CME prices
-   are on the tick grid, so the gaps are whole ticks; the offset is still cut to ticks as in the dated run. Zones,
+5. **Builds the series.** `continuousSeries` back-adjusts each roll by the final settlement spread of its decision
+   date (issue #555; `settlements.csv` read through `loadFuturesSettlements` with the bars' range), or by the
+   reference-minute gap when a leg has no final settlement (counted in `futures.roll_reference`); no look-ahead (see
+   [cme-continuous.md](cme-continuous.md), "The roll reference"). Raw CME prices and settlements are on the tick grid,
+   so the gaps are whole ticks; the offset is still cut to ticks as in the dated run. Zones,
    signals and every decision read the adjusted series. Orders, fills, sizing and costs use the held contract's raw
    prices (the #432 rule).
 6. **Rolls at the next open.** At the first bar of the new contract the open position is closed on the old contract at
@@ -122,7 +125,10 @@ close.
 
 `futures` lists every roll of the replay (effective time, contracts, reference time, gap, the prices the two fills were
 priced at and where the old one came from, position, fee, slippage and cost in USD), the totals, the rolls before the
-replay and the schedule's roll decisions. The report reads the held contract's raw bars over the run's own load range
+replay and the schedule's roll decisions. `futures.roll_reference` gives the roll reference rule of the loaded series
+(issue #555): the assumed publication time, the number of rolls, how many took their gap from the final settlement
+spread and how many fell back to the minute rule, with the dates and the contract that lacked a settlement. `data.files`
+lists `settlements.csv` with its sha256. The report reads the held contract's raw bars over the run's own load range
 (so its schedule is the run's) and prints a futures caveat.
 
 ## Walk-forward

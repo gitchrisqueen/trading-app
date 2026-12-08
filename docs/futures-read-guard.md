@@ -194,11 +194,20 @@ guard ran when it was loaded.
 
 ## The settlements reader (issue #547)
 
-`loadFuturesSettlements({dataset})` in `src/backtest/futuresguard.js` reads `settlements.csv` of a converted dataset
-for the research window only. It checks the file against the sha256 the dataset's top-level manifest lists, drops every
-row whose session date is 2025-12-01 or later while it reads (it counts them in `.heldBack` and returns none), and
-refuses any approval id with `PAST_BOUNDARY`: there is no settlement read past the boundary, so it logs nothing. Other
-refusals: `MANIFEST` (unreadable dataset, unknown header, malformed row) and `SHA_MISMATCH`.
+`loadFuturesSettlements({dataset, from, to, approvalId})` in `src/backtest/futuresguard.js` reads `settlements.csv`
+of a converted dataset. It checks the file against the sha256 the dataset's top-level manifest lists and, while it
+reads, drops every row dated on or after its last day (it counts them in `.heldBack` and returns none). Since #555 the
+roll reference of the CME series uses these settlements, so the holdout command must read them too; the reader follows
+`loadFuturesBars`' rules exactly, through `assertFuturesRead` with the same `from`, `to` and approval id:
+
+- No approval id: the last day is 2025-12-01, or the UTC day of `to` if that is earlier. A `to` past the boundary
+  refuses (`PAST_BOUNDARY`), as for bars.
+- With an approval id: it must be listed in the freeze block (`FREEZE_UNREADY`, `BAD_APPROVAL` otherwise). Inside the
+  holdout command's open grant, for a range inside the logged one, it appends no line; outside a grant it appends one,
+  as a bar read does. The last day is the UTC day of `to`: a CME settlement of trade date D is published on D, before
+  the next UTC midnight, so every row kept was published before `to`.
+
+Other refusals: `MANIFEST` (unreadable dataset, unknown header, malformed row) and `SHA_MISMATCH`.
 
 ## Who issues an id, and how it ends
 
