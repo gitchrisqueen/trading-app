@@ -1084,6 +1084,8 @@ async function replayInMemory(config, configHash, id, state, {log, evalDir, tria
                 r.args[1] === 'already pending').length,
             // Order refusals by reason (issue #495, docs/backtest.md "Refused orders")
             refusals: refusals,
+            // A futures run: the orders whose price the connector rounded to the tick, by part of the bracket (#528)
+            ...(cme ? {rounded: Object.assign({}, connector.rounded)} : {}),
             // The zone-pair queue rules of the zone strategy (issue #193): brackets dropped for a stale score,
             // queued brackets replaced, decisions not queued because the pair had a bracket on the exchange
             zone_pair_queue: typeof result.engine.getZonePairCounts === 'function' ?
