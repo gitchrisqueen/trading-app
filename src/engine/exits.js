@@ -231,6 +231,20 @@ function planLevels(p) {
 }
 
 /**
+ * A whole number of ticks as the decimal it stands for: 996 x 0.1 is 99.60000000000001 in floating point, and is
+ * returned as 99.6 (issue #495, GC's 0.1 tick). A tick that is a binary fraction (0.25, 0.5, 2.5) multiplies
+ * exactly, so its prices are unchanged.
+ * @param {number} units
+ * @param {number} tick
+ * @returns {number}
+ */
+function ticksToPrice(units, tick) {
+    const decimals = (String(tick).split('.')[1] || '').length;
+    const price = units * tick;
+    return /e/i.test(String(tick)) || decimals === 0 ? price : Number(price.toFixed(decimals));
+}
+
+/**
  * Round a price to the tick, down or up.
  * @param {number} price
  * @param {number} tick
@@ -245,9 +259,9 @@ function roundToTick(price, tick, way) {
     const near = Math.round(units);
     // A price already on the tick (up to float noise) stays where it is
     if (Math.abs(units - near) < EPS) {
-        return near * tick;
+        return ticksToPrice(near, tick);
     }
-    return (way === 'down' ? Math.floor(units) : Math.ceil(units)) * tick;
+    return ticksToPrice(way === 'down' ? Math.floor(units) : Math.ceil(units), tick);
 }
 
 /**
@@ -695,6 +709,7 @@ module.exports = {
     assertExitRules,
     planLevels,
     roundToTick,
+    ticksToPrice,
     stopBuffer,
     bufferedStop,
     limitEntry,

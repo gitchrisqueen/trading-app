@@ -191,6 +191,8 @@ folder, for example `fold 2 train, candidate c01 (run folder walkforward/<id>/ru
 - A futures walk-forward stops with `DATA_CHANGED` at the first window that reads a different dataset manifest from the
   windows before it (the data was fetched or converted again during the run). The message names the fold, role and
   candidate; `progress.json` says `failed` and no result file is written ([futures-run.md](futures-run.md)).
+- A futures window also stops with `OFF_GRID` when the broker refused an order price off the root's tick grid
+  ([futures-run.md](futures-run.md), "Tick grid"; triage under "If a cell stops partway").
 - In the ledger: every trial written stays, and counts. A window that was started and did not finish is an abandoned
   or `failed` trial (`npm run eval:trials`).
 - There is no resume. A rerun with the same `--id` is refused because the folder exists; a rerun with a new `--id` runs

@@ -36,6 +36,7 @@ const {observedSessions, reconcile, assertReconciled, expectedDayTable, expected
     require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
+const {ticksToPrice} = require('../engine/exits');
 
 const DAY_MS = 86400000;
 const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
@@ -386,10 +387,29 @@ class FuturesBroker extends DatedBroker {
     }
 }
 
+/**
+ * A price within float noise of the tick grid, as the tick decimal (issue #495); any other price unchanged. On GC's
+ * 0.1 tick, 99.6 + 2.5 is 102.10000000000001 in floating point: that is 1021 ticks, and is given as 102.1.
+ */
+function onGrid(price, tick) {
+    const units = price / tick;
+    const near = Math.round(units);
+    return Math.abs(units - near) < 1e-9 ? ticksToPrice(near, tick) : price;
+}
+
 /** The dated-futures connector on a CME series: linear marks, its own broker, rolls at the next open. */
 class FuturesConnector extends DatedConnector {
     get marksLinear() {
         return true;
+    }
+
+    /** The raw price of an engine price, without the float noise of the offset (onGrid). */
+    toFillPrice(price) {
+        return onGrid(super.toFillPrice(price), this.series.tick);
+    }
+
+    _toEngine(rawPrice) {
+        return onGrid(super._toEngine(rawPrice), this.series.tick);
     }
 
     _createBroker(options) {
@@ -471,4 +491,4 @@ function summarise(connector) {
 
 module.exports = {ROOTS, CYCLES, PREREGISTERED_COSTS, PREREGISTERED_EQUITY_USD, WARMUP_MARGIN_MS, FuturesRunError,
     FuturesBroker, FuturesConnector, instrumentOf, runSpec, firstNoticeDate, provenance, loadSeries, loadRange,
-    prepare, rawBars, summarise, rollOpens, dataStartMs, gapSetups};
+    prepare, rawBars, summarise, rollOpens, dataStartMs, gapSetups, onGrid};

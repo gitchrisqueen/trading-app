@@ -77,6 +77,27 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
 7. **Daily bars are trade dates.** The `cme` venue builds the `1D` bar from 17:00 CT to 16:00 CT
    (`sessionBucket`); intraday bars are UTC buckets, whose edges are CT hour edges.
 
+## Tick grid (issue #495)
+
+The engine rounds every price it computes with the tick of the instrument it trades, which on a futures run is the
+root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`). The engine reads it through the connector's
+instrument spec (`TradingLogic.getTickSize`), the same spec the broker checks orders against, so the two cannot
+differ. A limit entry is the zone's line, a bar price of the adjusted series; that series is raw plus a whole number
+of ticks, so the entry is on the grid whenever the raw bars are. Stops, targets, partial targets and trailing stops
+are rounded to the tick. A confirmation or gap entry is a market order, at no price.
+
+On GC, a whole number of 0.10 ticks is given as its decimal (99.6, not 99.60000000000001), in the engine
+(`exits.ticksToPrice`) and in the connector's conversion between the two price spaces (`onGrid`). ES and NQ ticks are
+binary fractions and multiply exactly.
+
+The run counts the orders the broker refused (`summary.refusals`, [backtest.md](backtest.md), "Refused orders"), and
+**fails** (`OFF_GRID`) when any order price was refused as off the grid, an entry or any other order, or a stop edit
+was. The check runs after the window's replay, so the window costs its full replay before it fails.
+`requests.json` and `rejections.json` are written first; no manifest is, the run gets `error.json` and a `failed`
+trial record, so a walk-forward over it stops at that window. A futures run is scored only when every order it
+asked for was on the grid. The test that a 0.25 grid on GC is caught is in
+`__tests__/backtest.futuresrun.tickgrid.unit.test.js`.
+
 ## Money
 
 The contracts are linear and settle in USD. The broker's unit is one dollar per point: one contract is `pointValue`
@@ -241,9 +262,18 @@ timeout --signal=TERM 24h \
 ### If a cell stops partway
 
 - The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
-  (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
-  last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
-  above is non-zero for a failure.
+  (`DATA_CHANGED`, `OFF_GRID`, an engine error) or `running` (a kill, including the `timeout` kill: the last window
+  listed is the last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the
+  pipeline above is non-zero for a failure.
+- `OFF_GRID` (see "Tick grid"): the window's replay finished, then failed because the broker refused an order price off
+  the root's tick grid. `progress.json` names the window's run id. Open `walkforward/<id>/runs/<run id>/error.json`
+  (its message gives the counts: entry orders, other orders, stop edits), then `rejections.json` (each refused order,
+  its label and the broker's reason) and `requests.json` (every price sent) in the same folder. A refused price that
+  is a bar price of the data (a limit entry at a zone line) points at raw bars off the grid, a data problem; any other
+  refused price points at the engine or the connector, which is the code. Either way `OFF_GRID` is **not** a cause
+  outside the strategy and the code: do not use the cell's one re-run on it. Stop, file an issue with the counts and
+  the run id, and leave the decision to the repository owner. The failed window's trial stays in the ledger and counts
+  toward N, like any other failure.
 - After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
   document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
   chain and lists abandoned trials) before any re-run.
