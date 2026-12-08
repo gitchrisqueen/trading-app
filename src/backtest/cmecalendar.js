@@ -7,14 +7,15 @@
  *
  * The trading days come from the DATA: a trade date exists when the contract has bars. A small table of expected
  * US exchange holidays and early closes is the CHECK on that, not the source. The dates are rule-derived, then
- * checked against the real 1-minute bars of ES, NQ and GC for trade dates 2018-12-03 to 2025-11-28 (issue #435,
- * `scripts/data/check-cme-calendar.js`, results in docs/research/cme-calendar-check.md). `verified` is true for an
- * entry in that window whose behaviour the data shows: no bars (closed), an abbreviated session (`open`), or a
- * short session (an early close). CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
- * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`, and so does an entry
- * whose cause no CME notice explains. Each entry also carries `closes`, the session close of each root it applies
- * to, as a CT minute of the day (issue #456). The times are read from the same results document, so an entry outside
- * the checked window has the time of the same day in the window, and the same `verified: false`. A trade date with no
+ * checked against the 1-minute bars of ES, NQ and GC for trade dates 2018-12-03 to 2025-11-28 (issue #435,
+ * `scripts/data/check-cme-calendar.js`; method in docs/research/cme-calendar-check.md, results kept privately under
+ * the Databento licence). `verified` is true for an entry in that window that the check confirmed: no bars (closed),
+ * an abbreviated session (`open`), or a short session (an early close). CME's calendar page
+ * (https://www.cmegroup.com/trading-hours.html) answered HTTP 403 and timed out on 2026-12-08, so entries outside the
+ * window stay `verified: false`, and so does an entry whose cause no CME notice explains. Each entry also carries
+ * `closes`, the session close of each root it applies to, as a CT minute of the day (issue #456), from the same
+ * check; an entry outside the checked window has the time of the same day in the window, and the same
+ * `verified: false`. A trade date with no
  * entry runs to the regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked
  * against the data's own trade dates.
  */
@@ -33,7 +34,8 @@ const SOURCE_NOTE = 'rule-derived from the US exchange holiday pattern; outside 
     'from CME (to verify)';
 const CHECKED_NOTE = 'rule-derived and matches the research-window data (docs/research/cme-calendar-check.md)';
 const UNEXPLAINED_NOTE = 'the data shows a short session; no CME notice found, so the cause is unverified (to verify)';
-// Good Friday is a closed day, except when the US jobs report fell on it and CME equity ran an abbreviated session.
+// Good Friday is a closed day, except the dates the US jobs report fell on it, which the table lists as abbreviated
+// equity sessions (issue #435 check).
 const GOOD_FRIDAY_JOBS_REPORT = Object.freeze(['2021-04-02', '2023-04-07']);
 // The two CME notices below were found by web search and read as excerpts; cmegroup.com timed out on a direct fetch.
 const NOTICE_SER_8289 = 'https://www.cmegroup.com/notices/ser/2018/12/SER-8289.html';
@@ -87,11 +89,10 @@ function julyThirdEarly(year) {
 }
 
 /**
- * Session close of a root on an expected day, as a CT minute of the day, from the clock times in
- * docs/research/cme-calendar-check.md (last bar's end in the research-window data): holidays 12:00 for ES and NQ;
- * gold 12:00 until 2021, 13:30 from 2022 (12:00 on 4 July 2025); the day after Thanksgiving, Christmas Eve and 3 July
- * 12:15 for ES and NQ (gold 12:45, and 13:45 from 2024 on the day after Thanksgiving); Good Friday on a jobs-report
- * day 08:15; the two national days of mourning 08:30; the gold halt of 2020-06-30 09:11.
+ * Session close of a root on an expected day, as a CT minute of the day. Rule: the close of each named day and root
+ * is the one the issue #435 check (`scripts/data/check-cme-calendar.js`, method in
+ * docs/research/cme-calendar-check.md) reported; the two national days of mourning close at 08:30 CT per CME
+ * SER-8289 and S-9499R. The check's results are kept privately (Databento licence).
  */
 function closeMinuteFor(name, date, root) {
     const equity = root !== 'GC';
@@ -107,7 +108,7 @@ function closeMinuteFor(name, date, root) {
     return 13 * 60 + 30;
 }
 
-/** Roots that trade an abbreviated session on a holiday (the data shows which); the others are closed. */
+/** Roots that trade an abbreviated session on a holiday (confirmed by the issue #435 check); the others are closed. */
 function openRoots(name, date) {
     if (name === 'New Year\'s Day' || name === 'Christmas Day') return [];
     if (name === 'Good Friday') return GOOD_FRIDAY_JOBS_REPORT.includes(date) ? EQUITY_ROOTS : [];
@@ -115,8 +116,9 @@ function openRoots(name, date) {
 }
 
 /**
- * Days not on a rule: two national days of mourning, each with its CME notice, and one gold halt the data shows
- * that no CME notice was found for. Entries are `[name, 'early', date, roots, notice URL or null, unexplained]`.
+ * Days not on a rule: two national days of mourning, each with its CME notice, and one gold entry the issue #435
+ * check reported that no CME notice was found for. Entries are
+ * `[name, 'early', date, roots, notice URL or null, unexplained]`.
  */
 function adHocDays(year) {
     return [

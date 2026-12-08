@@ -8,17 +8,16 @@
  *
  * The authority is the contract's `definition` record. `readContractFacts` reads the minimal shape this module needs
  * (below); `checkFacts` compares it with the specification values kept here and names every mismatch, so a run can
- * stop on one (docs/research/futures-session-model.md, "Tick check"). The specification values are the ones the
- * issue's design lists. Issue #435 checked them against the real definition records of the research window (every
- * row of an ES, NQ or GC contract that expired before 2025-12-01: tick size, point value, unit, currency;
- * docs/research/cme-calendar-check.md) and found no
- * mismatch, and Databento's worked example for its definition schema shows the same ES and GC tick values. CME's own
- * pages answered HTTP 403 and timed out on 2026-12-08, so `source` is the page to compare, not one that was read.
- * `verified` covers tick size, tick value and point value only. `rollAnchorVerified` (issue #499,
- * docs/research/cme-calendar-check.md) is true for ES and NQ: every research-window expiration is the third Friday
- * and every contract's last bar is on it. It stays false for gold: the expirations match the third-last-business-day
- * rule, but the first notice day (the anchor) is in no definition field and no CME page could be read, so it is
- * checked only against its own rule and a secondary source that states the same rule.
+ * stop on one (docs/research/futures-session-model.md, "Tick check"). The specification values are CME's published
+ * contract specifications (`SPEC_PAGES`, below). Issue #435 checked them against the definition records of the
+ * research window (every row of an ES, NQ or GC contract that expired before 2025-12-01: tick size, point value,
+ * unit, currency; method in docs/research/cme-calendar-check.md, result kept privately under the Databento
+ * licence), and Databento's public worked example for its definition schema shows the same ES and GC tick values.
+ * CME's own pages answered HTTP 403 and timed out on 2026-12-08, so `source` is the page to compare, not one that
+ * was read. `verified` covers tick size, tick value and point value only. `rollAnchorVerified` (issue #499) is true
+ * for ES and NQ, whose anchor rule (the third Friday) was checked against each expiration and last bar. It stays
+ * false for gold: the first notice day (the anchor) is in no definition field and no CME page could be read, so it
+ * is checked only against its own rule and a secondary source that states the same rule.
  */
 'use strict';
 
@@ -35,9 +34,10 @@ const SPEC_PAGES = Object.freeze({
  * Specification values by root. `rollAnchor` says which date the "last N trading days" refusal counts back from:
  * the last trading day for the index futures, first notice day for gold (physically delivered; the rule is checked,
  * the CME date is not read: see the header). `maxMissingMinutes` is how many minutes of a day's RTH may lack a bar
- * before that day gives no prior close (issue #513): the smallest value that keeps 95% of the research window's
- * full-calendar days, chosen by that fixed rule from missing-minute counts alone (docs/research/cme-calendar-check.md).
- * It is 0 for every root. GC has no gap setups (P14); its value is recorded for the freeze text.
+ * before that day gives no prior close (issue #513). Rule: the smallest value that keeps 95% of the research
+ * window's full-calendar days, with 15 minutes as the ceiling (method in docs/research/cme-calendar-check.md; the
+ * counts are kept privately under the Databento licence). It is 0 for every root. GC has no gap setups (P14); its
+ * value is recorded for the freeze text.
  */
 const PRODUCTS = Object.freeze({
     ES: Object.freeze({root: 'ES', name: 'E-mini S&P 500', tickSize: 0.25, tickValue: 12.5, pointValue: 50,
