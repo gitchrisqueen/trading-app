@@ -478,7 +478,7 @@ describe('the ota score map reaches the entry through decide (#445)', () => {
         expect(intentFor(NO_SIGNAL, f.TRADE_PRICE, 9)).toMatchObject({accepted: true, entryMode: 'limit'});
     });
 
-    test('rule 2.4, second branch: the prior bar closed inside the zone and this bar closes back above the line', () => {
+    test('rule 2.4, second branch: the prior bar closed inside the zone, this one closes back above it', () => {
         const intent = intentFor(PRIOR_INSIDE, 93, 8);
         expect(intent).toMatchObject({accepted: true, entryMode: 'confirmation'});
         expect(intent.bracketOrder.entry).toMatchObject({price: 93, orderType: 'buy_market'});
