@@ -1417,7 +1417,7 @@ describe('round 1 fixes: equity, the state file, the engine layer', () => {
         d.portfolio = null;
         expect(d.getEquitySnapshot().equity).toBeNaN();
         // A portfolio pushed on the channel is stamped too
-        api.subscribe = jest.fn(() => Promise.resolve());
+        api.subscribe = jest.fn((scope, channel) => Promise.resolve({result: [channel]}));
         api.on = jest.fn((channel, callback) => callback({equity: 3}));
         d._portfolioUpdatedAt = 0;
         await d.subscribePortfolioUpdates();
@@ -1456,7 +1456,7 @@ describe('#284: the risk equity per settlement currency on Deribit', () => {
         api.disable_cancel_on_disconnect = jest.fn(() => Promise.resolve());
         api.get_instruments = jest.fn(() => Promise.resolve({result: []}));
         api.get_account_summary = jest.fn((currency) => Promise.resolve({result: summaries[currency]}));
-        api.subscribe = jest.fn(() => Promise.resolve());
+        api.subscribe = jest.fn((scope, channel) => Promise.resolve({result: [channel]}));
         api.on = jest.fn((channel, callback) => {
             handlers[channel] = callback;
         });
@@ -1517,7 +1517,7 @@ describe('#284: the risk equity per settlement currency on Deribit', () => {
         await d.refreshAccountIfOlderThan(1000);
         expect(d.getEquitySnapshot('ETH')).toEqual({equity: 30, currency: 'ETH', time: T});
         api.subscribe = jest.fn((scope, channel) => Promise.resolve(channel === 'user.portfolio.eth' ?
-            {error: {message: 'refused'}} : {}));
+            {error: {message: 'refused'}} : {result: [channel]}));
         d = await connector(['ETH']);
         expect(d.getEquitySnapshot('ETH')).toEqual({equity: NaN, currency: 'ETH', time: null});
         expect(riskEngine(d, ETH_SPEC).getRiskEquity()).toBeNaN();
@@ -1559,7 +1559,7 @@ describe('#284: the risk equity per settlement currency on Deribit', () => {
 
     test('a currency whose subscription failed is not re-read', async () => {
         api.subscribe = jest.fn((scope, channel) => (channel === 'user.portfolio.eth' ?
-            Promise.reject(new Error('refused')) : Promise.resolve()));
+            Promise.reject(new Error('refused')) : Promise.resolve({result: [channel]})));
         const d = await connector(['ETH']);
         api.get_account_summary.mockClear();
         now = T + 60001;

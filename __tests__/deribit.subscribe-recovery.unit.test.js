@@ -204,7 +204,7 @@ describe('3. one recovery line when a failed channel delivers (issue #331)', () 
         await dbit.subscribeOrderUpdates(INSTRUMENT, () => {
             throw new Error('handler failed');
         });
-        await expect(api.deliver(ORDERS, [{order_id: 'A1'}])).rejects.toThrow('handler failed');
+        expect(() => api.deliver(ORDERS, [{order_id: 'A1'}])).toThrow('handler failed');
         expect(recoveries()).toHaveLength(1);
     });
 });

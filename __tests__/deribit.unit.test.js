@@ -494,7 +494,7 @@ describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () =
         api.disable_cancel_on_disconnect = jest.fn(() => Promise.resolve());
         api.get_instruments = jest.fn(() => Promise.resolve({result: []}));
         api.get_account_summary = jest.fn((currency) => Promise.resolve({result: summaries[currency]}));
-        api.subscribe = jest.fn(() => Promise.resolve());
+        api.subscribe = jest.fn((scope, channel) => Promise.resolve({result: [channel]}));
         api.on = jest.fn((channel, callback) => {
             handlers[channel] = callback;
         });
@@ -586,7 +586,7 @@ describe('getAccountTotal(currency) for coins other than BTC (issue #154)', () =
 
     test('a failed subscription is alerted and leaves only that currency NaN', async () => {
         api.subscribe = jest.fn((scope, channel) => (channel === 'user.portfolio.eth' ?
-            Promise.reject(new Error('subscribe refused')) : Promise.resolve()));
+            Promise.reject(new Error('subscribe refused')) : Promise.resolve({result: [channel]})));
         const d = connector(['ETH', 'USDC']);
         await expect(d.init()).resolves.toBeUndefined();
         expect(d.getAccountTotal('ETH')).toBeNaN();
