@@ -413,23 +413,39 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
             'processes, nothing run', 'it is isolated from the bus and network only: run it under its own account as ' +
             'site/README.md says');
         // Each sign alone refuses: only the checkout, only its .git or only in/ writable (with a home that has no
-        // .config), a visible home .config, and a readable manager environment (with all three read only).
+        // .config and a process table with no other process), a visible home .config, and another process whose
+        // environment or root is readable (with all three read only). DASHBOARD_TEST_PROC stands in for /proc.
         const home = path.join(t.base, 'home');
         fs.mkdirSync(home);
+        const noProc = path.join(t.base, 'proc-empty');
+        fs.mkdirSync(noProc);
+        const oneProc = path.join(t.base, 'proc-one');
+        fs.mkdirSync(path.join(oneProc, '4242'), {recursive: true});
+        const isolated = {GH_TOKEN: '', HOME: home, DASHBOARD_TEST_PROC: noProc};
         const readOnly = [t.checkout, path.join(t.checkout, '.git'), path.join(t.state, 'in')];
         const lock = (paths) => readOnly.forEach((p) => fs.chmodSync(p, paths.includes(p) ? 0o555 : 0o755));
         try {
             readOnly.forEach((writable) => {
                 lock(readOnly.filter((p) => p !== writable));
-                const r = stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home}), []);
+                const r = stage(t, 'export', real(t, isolated), []);
                 expect([r.code, r.alerts]).toEqual([1, [noSandbox]]);
             });
             lock(readOnly);
-            // A process of the same user stands in for the manager: this test's own process.
-            expect(stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home, MANAGERPID: String(process.pid)}), [])
-                .alerts).toEqual([noSandbox]);
+            // Another process with a readable environment, then one with only a readable root.
+            fs.writeFileSync(path.join(oneProc, '4242', 'environ'), '');
+            expect(stage(t, 'export', real(t, {...isolated, DASHBOARD_TEST_PROC: oneProc}), []).alerts)
+                .toEqual([noSandbox]);
+            fs.rmSync(path.join(oneProc, '4242', 'environ'));
+            fs.mkdirSync(path.join(oneProc, '4242', 'root'));
+            expect(stage(t, 'export', real(t, {...isolated, DASHBOARD_TEST_PROC: oneProc}), []).alerts)
+                .toEqual([noSandbox]);
+            // The real /proc: this test's own process is another process of the same user.
+            expect(stage(t, 'export', real(t, {...isolated, DASHBOARD_TEST_PROC: undefined}), []).alerts)
+                .toEqual([noSandbox]);
+            // The test seam fails closed inside systemd.
+            expect(stage(t, 'export', real(t, {...isolated, INVOCATION_ID: 'x'}), []).alerts).toEqual([noSandbox]);
             fs.mkdirSync(path.join(home, '.config'));
-            expect(stage(t, 'export', real(t, {GH_TOKEN: '', HOME: home}), []).alerts).toEqual([noSandbox]);
+            expect(stage(t, 'export', real(t, isolated), []).alerts).toEqual([noSandbox]);
         } finally {
             lock([]);
         }
@@ -714,7 +730,14 @@ describe('what a real run may write to, and where the credential and node may be
             '{ rm -f -- "$candidate"';
         expect(t).toContain(candidateLine);
         expect(t.indexOf(candidateLine)).toBeLessThan(t.indexOf('mv -f -- "$candidate" "$out/dashboard.json" ||'));
-        expect(t).toContain('[ -e "${HOME:-/}/.config" ] || [ -r "/proc/${MANAGERPID:-0}/environ" ]; }; then');
+        expect(t).toContain('[ -e "${HOME:-/}/.config" ] || reaches_others; }; then');
+        const reach = t.indexOf('reaches_others() {');
+        expect(t.slice(reach, reach + 13)).toEqual(['reaches_others() {', 'local procfs=/proc p',
+            'if [ -n "${DASHBOARD_TEST_PROC:-}" ]; then', '[ -z "${INVOCATION_ID:-}" ] || return 0',
+            'procfs="$DASHBOARD_TEST_PROC"', 'fi', 'for p in "$procfs"/[0-9]*; do',
+            '[ "${p##*/}" != "$BASHPID" ] || continue',
+            '{ [ -r "$p/environ" ] || [ -r "$p/root" ]; } && return 0', 'done', 'return 1', '}',
+            'if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||']);
         expect(t.indexOf('published=FETCH_HEAD')).toBeLessThan(
             t.indexOf('gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||'));
     });

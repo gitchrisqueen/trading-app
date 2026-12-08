@@ -159,6 +159,9 @@ classic rule, if there is one, must show `true`. If an administrator may bypass 
    each copy. No `<` may be left outside a comment line: `grep -n '^[^#]*<' <copies>` prints nothing.
 7. Run both probes in "Check that the sandbox is in force" below. Go on only when they show what that section
    expects. Otherwise follow its remedy; if the remedy is not possible, stop here and leave the timer disabled.
+   Probe 2 always fails in a user manager, because every process there runs as the same user. So the user-unit
+   copies serve only the dry run and the probes: a real run of their export stage always refuses. Steps 8 to 10 are
+   the user-manager form; on a host that takes the remedy, follow "System-unit install" below instead.
 8. A user timer runs only while the user's manager runs: if the user is not always logged in, enable lingering
    (`loginctl enable-linger <user>`).
 9. Run once by hand, outside the decision window: `systemctl --user start dashboard-publish-fetch.service`, then read
@@ -224,11 +227,11 @@ So in a user manager the export runs as the owner, and it can see the owner's ot
 from the owner's other files and processes. The export stage checks this itself. A real run refuses with
 `ALERT dashboard | the export can write the checkout or in/, or reach its user's other files and processes,
 nothing run | it is isolated from the bus and network only: ...` when the checkout or `in/` is writable, the home
-`.config` is visible, or its manager's environment (`MANAGERPID`) is readable. The whole run then stops before the
-push.
+`.config` is visible, or it can read the environment or the root of any other process (`/proc/<pid>/environ` or
+`/proc/<pid>/root`). The whole run then stops before the push.
 
-Before you enable the timer, run both probes (each with `--collect`, so a failed probe does not stay in
-`systemctl --user --failed`):
+Before you enable the timer, run both probes (each with `--collect`, so a failed probe does not stay in the failed
+list):
 
 1. **The token stages' settings.** Expected: `no-unix-socket`. On a host where the mount settings hold, also
    `home-hidden` and `no-bus`.
@@ -241,20 +244,29 @@ Before you enable the timer, run both probes (each with `--collect`, so a failed
    ```
 
 2. **The export's settings, run the way the export unit will run** (in the manager and as the account it will use).
-   Expected: `manager-environ-hidden`, `gh-login-hidden` and `home-hidden`, with `other processes` counting only the
-   probe's own few.
+   It checks every other process, PID 1, and the owner's gh login through one of the owner's processes, whose PID you
+   pass in. `MANAGERPID` is not used: a system manager does not set it. Replace `<owner>` with the owner's user name.
 
    ```bash
+   owner_pid="$(pgrep -u <owner> -o)" && [ -n "$owner_pid" ] ||
+       { echo 'probe failed: no process of <owner>'; false; } &&
    systemd-run --user --collect --wait --pipe -p ProtectHome=tmpfs -p ProtectProc=invisible -p ProcSubset=pid \
-       -p PrivateNetwork=yes -p NoNewPrivileges=yes /bin/sh -c 'echo "other processes: $(ls -d /proc/[0-9]* | wc -l)";
-       [ -r "/proc/$MANAGERPID/environ" ] && echo manager-environ-readable || echo manager-environ-hidden;
-       [ -r "/proc/$MANAGERPID/root$HOME/.config/gh/hosts.yml" ] && echo gh-login-readable || echo gh-login-hidden;
-       [ -e "$HOME/.config" ] && echo home-visible || echo home-hidden'
+       -p PrivateNetwork=yes -p NoNewPrivileges=yes /bin/sh -c 'n=0; r=0
+       for p in /proc/[0-9]*; do [ "${p#/proc/}" = "$$" ] && continue; n=$((n + 1))
+           { [ -r "$p/environ" ] || [ -r "$p/root" ]; } && r=$((r + 1)); done
+       echo "other processes: $n"
+       [ "$r" -eq 0 ] && echo other-process-environ-hidden || echo other-process-environ-readable
+       [ -r /proc/1/environ ] && echo pid1-environ-readable || echo pid1-environ-hidden
+       [ -r "/proc/$1/root$2/.config/gh/hosts.yml" ] && echo gh-login-readable || echo gh-login-hidden' \
+       probe "$owner_pid" "$(getent passwd <owner> | cut -d: -f6)"
    ```
 
-   In a user manager this prints `manager-environ-readable` whatever else holds, because the manager runs as the same
-   user. On one host checked on 2026-12-08 it printed 350 other processes, `manager-environ-readable`,
-   `gh-login-hidden` and `home-visible`.
+   Expected: `other processes: 0` (only the probe's own shell, which is not counted),
+   `other-process-environ-hidden`, `pid1-environ-hidden` and `gh-login-hidden`. Any `readable`, or any other process
+   counted, means the export can reach another process: do not enable the timer. In a user manager it always prints
+   `other-process-environ-readable`, because the manager and the owner's other processes run as the same user. On one
+   host checked on 2026-12-08 it printed 345 other processes, `other-process-environ-readable`, `pid1-environ-hidden`
+   and `gh-login-hidden`.
 
 **Remedy when probe 2 is not as expected.** In order:
 
@@ -262,15 +274,49 @@ Before you enable the timer, run both probes (each with `--collect`, so a failed
    `cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns` prints `1` when AppArmor stops unprivileged user
    namespaces, which includes the user manager's. Changing that is a host-wide security decision for the machine's
    owner, and it does not fix the same-user `/proc` reach.
-2. Run the publisher under the system manager instead, with the export under an account of its own. Install the three
-   services and the timer in `/etc/systemd/system/` (this needs root). Give the two token stages `User=<owner>` and
-   the export stage a dedicated account that can read the checkout, the state folders and the denylist, and write
-   only `<STATE_DIR>/out`. Use `User=<that account>`, or `DynamicUser=yes` with `ReadWritePaths=<STATE_DIR>/out`
-   (the state folders must then be readable by others). There `ProtectProc=invisible` hides the owner's processes
-   from the export. Run probe 2 with `systemd-run` (no `--user`) and `-p User=<that account>`, and expect the output
-   above.
+2. Run the publisher under the system manager instead, with the export under an account of its own (System-unit
+   install, below; it needs root). There `ProtectProc=invisible` hides the owner's processes from the export.
 3. If neither is possible, stop: leave the timer disabled and run no real stage. The dry run (Install, step 5) stays
    available to check the data.
+
+#### System-unit install
+
+The token stages run as the owner, the export as a dedicated account. They share one group, so the export can read
+what fetch writes and the push stage can read what the export writes. Below, `<owner>` is the owner's account,
+`dashexport` the export's account and `dashpub` the shared group; pick your own names.
+
+1. Remove the user-unit copies first, so two schedulers never run:
+   `systemctl --user disable --now dashboard-publish.timer`, then `trash` (or move away) the four copies in
+   `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
+2. Create the group and the account, and put the owner in the group: `groupadd dashpub`,
+   `useradd --system --no-create-home --shell /usr/sbin/nologin --gid dashpub dashexport`,
+   `usermod -aG dashpub <owner>`.
+3. Ownership and modes:
+
+   | Path | Owner:group | Mode | Why |
+   |---|---|---|---|
+   | `<STATE_DIR>` | `<owner>:dashpub` | 0750 | the export may enter it, not write it |
+   | `<STATE_DIR>/in` | `<owner>:dashpub` | 0750 | fetch writes it; the export reads it |
+   | `<STATE_DIR>/out` | `<owner>:dashpub` | 2770 | the export writes it; the push stage reads it; fetch empties it (it owns the folder) |
+   | `<CHECKOUT>` | `<owner>:dashpub`, recursively | group read, no group write (`chmod -R g+rX,g-w`) | the export reads `scripts/dashboard/export.js`; nothing else writes it |
+   | `<PAPER_STATE_DIR>`, `<WATCH_STATE_DIR>`, `<SHADOW_STATE_DIR>`, `<DENY_DIR>` | unchanged | read access for `dashpub` only, by ACL: `setfacl -R -m g:dashpub:rX <dir>` | the export reads them; the running tests keep their own owner and modes |
+
+4. Copy the three services and the timer into `/etc/systemd/system/`, fill the placeholders as in the table above,
+   and add to each `[Service]`: `Group=dashpub` and `UMask=0027` (in place of `UMask=0077`, so each file a stage writes
+   is readable by the group); to the fetch and push stages `User=<owner>`; to the export stage `User=dashexport`.
+   In the token stages, replace `-%t/bus` with `-/run/user/<owner uid>/bus`.
+5. `systemctl daemon-reload`, then `systemd-analyze verify /etc/systemd/system/dashboard-publish-*.service
+   /etc/systemd/system/dashboard-publish.timer`.
+6. Run probe 2 under the system manager as the export's account: the same command without `--user` and with
+   `-p User=dashexport -p Group=dashpub`, as root. Expect the output given there.
+7. No lingering is needed: the system manager always runs.
+8. Run once by hand, outside the decision window: `systemctl start dashboard-publish-fetch.service`. Then check the
+   layout: `stat -c '%U:%G %a' <STATE_DIR>/out/dashboard.json` shows `dashexport:dashpub 640`, and the push stage's
+   last line is `dashboard: published ...`.
+9. `systemctl enable --now dashboard-publish.timer`.
+10. Operate (below) works the same with `systemctl` and `journalctl` without `--user`: `systemctl --failed`,
+    `journalctl -u dashboard-publish-fetch.service -u dashboard-publish-export.service -u
+    dashboard-publish-push.service --since today`, `systemctl list-timers dashboard-publish.timer`.
 
 The token stages need name resolution without `AF_UNIX`. A host whose `/etc/nsswitch.conf` resolves names through
 `resolve` (systemd-resolved's socket) fails the fetch with a `git fetch failed` ALERT; use `dns` there.

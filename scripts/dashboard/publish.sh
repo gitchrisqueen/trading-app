@@ -16,9 +16,9 @@
 #   export  (no credential, no network, the checkout and in/ read-only) runs scripts/dashboard/export.js on the
 #           read-only state files, in/issue418.json and the private denylist, checks the result's sources (below)
 #           and only then moves it to out/dashboard.json, which must be a regular file. A real run first refuses
-#           when it can write the checkout or in/, see the home folder's .config, or read its manager's environment
-#           (MANAGERPID): the export is then isolated from the checkout, the bus and the network only, not from the
-#           owner's other files and processes, and must run under its own account (site/README.md).
+#           when it can write the checkout or in/, see the home folder's .config, or read the environment or root of
+#           any other process: the export is then isolated from the checkout, the bus and the network only, not from
+#           its user's other files and processes, and must run under its own account (site/README.md).
 #   push    (credential, network, no node) refuses unless out/dashboard.json is a regular file (not a symlink, nor
 #           in a symlinked out/) newer than this run's in/fetched, which is at most an hour old; commits the file
 #           as the only file of a new parentless commit, so the public branch never keeps old data; pushes that
@@ -48,6 +48,8 @@
 #   DASHBOARD_NOW              tests only, with --dry-run: the clock, as an ISO time
 #   DASHBOARD_TEST_ORIGIN      tests only: the origin a real run accepts instead of GitHub (#557); refused when
 #                              INVOCATION_ID is set, as it is in every systemd unit
+#   DASHBOARD_TEST_PROC        tests only: the folder the export's process check reads instead of /proc; with
+#                              INVOCATION_ID set the check fails closed
 
 # Everything runs inside functions, and bash has read the whole file when the last line calls main: the fetch stage
 # may replace this file on disk. Every step checks its own result (no set -e), so each failure gives exactly one ALERT
@@ -196,8 +198,22 @@ stage_export() {
     local candidate="$out/candidate.json" rc=0
     rm -f -- "$out/dashboard.json" "$candidate" ||
         { alert 'out/ could not be cleared' "check DASHBOARD_STATE_DIR, $again"; return 1; }
+    # True when this process can read the environment or the root of another process. It runs in this shell, with
+    # no child, so every other numeric entry is another process.
+    reaches_others() {
+        local procfs=/proc p
+        if [ -n "${DASHBOARD_TEST_PROC:-}" ]; then
+            [ -z "${INVOCATION_ID:-}" ] || return 0
+            procfs="$DASHBOARD_TEST_PROC"
+        fi
+        for p in "$procfs"/[0-9]*; do
+            [ "${p##*/}" != "$BASHPID" ] || continue
+            { [ -r "$p/environ" ] || [ -r "$p/root" ]; } && return 0
+        done
+        return 1
+    }
     if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||
-        [ -e "${HOME:-/}/.config" ] || [ -r "/proc/${MANAGERPID:-0}/environ" ]; }; then
+        [ -e "${HOME:-/}/.config" ] || reaches_others; }; then
         alert "the export can write the checkout or in/, or reach its user's other files and processes, nothing run" \
             'it is isolated from the bus and network only: run it under its own account as site/README.md says'
         return 1
