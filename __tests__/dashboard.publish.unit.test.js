@@ -737,7 +737,19 @@ describe('what a real run may write to, and where the credential and node may be
         expect(js.filter((l) => l.includes('require(')).map((l) => l.trim())).toEqual(
             ['try { d = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; } catch (e) {}']);
         // Nothing dumps the environment or runs text as code.
-        const dumps = code.map((c) => c.replace(/\benv -u [A-Z_]{1,32}(?: -u [A-Z_]{1,32}){0,3}/g, ''))
+        // `env -u NAME [-u NAME ...]` only removes names from a child's environment: drop it before the scan.
+        const stripEnvU = (c) => {
+            let out = c;
+            for (let m = /\benv -u [A-Z_]{1,32}/.exec(out); m; m = /\benv -u [A-Z_]{1,32}/.exec(out)) {
+                let rest = out.slice(m.index + m[0].length);
+                while (/^ -u [A-Z_]{1,32}/.test(rest)) {
+                    rest = rest.replace(/^ -u [A-Z_]{1,32}/, '');
+                }
+                out = out.slice(0, m.index) + rest;
+            }
+            return out;
+        };
+        const dumps = code.map(stripEnvU)
             .map((c, i) => ({l: shell[i], c}))
             .filter(({c}) => /(^|[^A-Za-z0-9_-])(env|printenv|export|declare|typeset|compgen)(\s|$)/.test(c) ||
                 /(^|[;&|]\s*|^\s*)set\s*($|[;&|>])/.test(c) ||
