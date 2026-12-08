@@ -14,7 +14,7 @@ const path = require('path');
 
 const h = require('../src/backtest/futuresholdout');
 const futuresScore = require('../src/backtest/futuresscore');
-const {freezeBlock, PROSE, KEYS} = require('./fixtures/futures-holdout-setup');
+const {freezeBlock, scoreRecord, PROSE, KEYS} = require('./fixtures/futures-holdout-setup');
 
 const [A1, A2] = h.ATTEMPTS;
 const B = h.HOLDOUT_WINDOW.from;
@@ -73,6 +73,107 @@ describe('the freeze block the holdout needs', () => {
         expect(codeOf(() => h.assertFrozen({docText: DOC, git: git('eval/futures-access.jsonl.bak\n')})))
             .toBe('CODE_CHANGED');
     });
+});
+
+describe('the out-of-sample gate: each way a score record is refused (issue #525)', () => {
+    const freeze = () => h.parseHoldoutFreeze(DOC);
+    const HEAD = 'a'.repeat(40);
+    const git = ({tracked = true, ancestor = true, diff = ''} = {}) => (args) => {
+        if (args[0] === 'ls-files' && !tracked) throw new Error('not tracked');
+        if (args[0] === 'merge-base' && !ancestor) throw new Error('no');
+        return args[0] === 'diff' ? diff : '';
+    };
+    const write = (doc, rel = 'docs/reports/score.json') => {
+        const file = path.join(dir, rel);
+        fs.mkdirSync(path.dirname(file), {recursive: true});
+        fs.writeFileSync(file, typeof doc === 'string' ? doc : JSON.stringify(doc));
+        return file;
+    };
+    const passing = (change) => scoreRecord({manifest: HEX('d'), configs: CONFIGS, change});
+    const why = (file, g = git()) => {
+        try {
+            h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: g});
+        } catch (error) {
+            return `${error.code} ${error.message}`;
+        }
+        return 'ok';
+    };
+
+    test('a passing record for the frozen inputs opens the gate and is identified by its sha256', () => {
+        const file = write(passing());
+        const out = h.checkScore({file, repoRoot: dir, freeze: freeze(), head: HEAD, git: git()});
+        expect(out).toEqual({file: 'docs/reports/score.json', sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+            id: 'fsd-score-a1'});
+        expect(h.checkScore({file: write(passing({id: 7})), repoRoot: dir, freeze: freeze(), head: HEAD,
+            git: git()}).id).toBeNull();
+    });
+
+    test('where the file is: missing, outside the repository, among the command\'s outputs, untracked', () => {
+        expect(why(undefined)).toMatch(/^SCORE_MISSING Name the committed/);
+        expect(why(path.join(dir, 'nope.json'))).toMatch(/^SCORE_MISSING Cannot read the score record nope.json/);
+        const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'futures-score-outside-'));
+        try {
+            const file = path.join(outside, 'score.json');
+            fs.writeFileSync(file, JSON.stringify(passing()));
+            expect(why(file)).toMatch(/^SCORE_NOT_COMMITTED/);
+        } finally {
+            fs.rmSync(outside, {recursive: true, force: true});
+        }
+        expect(why(write(passing(), 'eval/futures-holdout/score.json'))).toMatch(/^SCORE_NOT_COMMITTED/);
+        expect(why(write(passing()), git({tracked: false}))).toMatch(/^SCORE_NOT_COMMITTED .*not committed/);
+    });
+
+    test('what it holds: not JSON, not a futures score, no verdicts or provenance', () => {
+        expect(why(write('{'))).toMatch(/^SCORE_INVALID .*not JSON/);
+        expect(why(write('null'))).toMatch(/^SCORE_INVALID/);
+        expect(why(write(passing({kind: 'stitched_score'})))).toMatch(/^SCORE_INVALID/);
+        const old = passing();
+        delete old.verdicts;
+        expect(why(write(old))).toMatch(/^SCORE_INVALID .*verdicts and provenance/);
+        expect(why(write(passing({pooled: {}})))).toMatch(/^SCORE_INVALID/);
+    });
+
+    test('the verdicts: an input error, a pooled fail, a short or failing A8 list, a record that contradicts itself',
+        () => {
+            expect(why(write(passing({status: 'input_error'})))).toMatch(/^SCORE_FAILED .*status input_error/);
+            expect(why(write(passing({verdicts: {pooled: 'fail'}})))).toMatch(/^SCORE_FAILED .*none listed/);
+            expect(why(write(passing({pooled: {failed: ['C2', 'A8']}})))).toMatch(/^SCORE_FAILED .*failed: C2\)/);
+            const a8 = (pass) => ['ES', 'NQ', 'GC'].map((instrument) => ({instrument, pass: pass(instrument)}));
+            expect(why(write(passing({a8: a8((i) => i !== 'GC')})))).toMatch(/^SCORE_A8_FAILED .*failed: GC\)/);
+            expect(why(write(passing({a8: a8(() => true).slice(0, 2)})))).toMatch(/2 of 3 instruments/);
+            expect(why(write(passing({a8: [null, ...a8(() => true).slice(1)]})))).toMatch(/failed: \?/);
+            expect(why(write(passing({verdicts: {a8: 'fail'}})))).toMatch(/^SCORE_A8_FAILED/);
+            expect(why(write(passing({passes: false})))).toMatch(/^SCORE_FAILED .*does not say pass overall/);
+            expect(why(write(passing({failed: ['A8']})))).toMatch(/^SCORE_FAILED .*failed: A8\)/);
+            expect(why(write(passing({verdicts: {decides: 'fail'}})))).toMatch(/^SCORE_FAILED/);
+            expect(why(write(passing({status: 'fail'})))).toMatch(/^SCORE_FAILED/);
+        });
+
+    test('the commit: another frozen commit, a dirty tree, a commit whose code differs from HEAD', () => {
+        expect(why(write(passing({provenance: {frozen_commit: null}})))).toMatch(/^SCORE_COMMIT_MISMATCH .*frozen/);
+        expect(why(write(passing({provenance: {tree_clean: false}})))).toMatch(/^SCORE_COMMIT_MISMATCH .*clean tree/);
+        expect(why(write(passing({provenance: {commit: null}})))).toMatch(/^SCORE_COMMIT_MISMATCH/);
+        expect(why(write(passing({provenance: {commit: 'A'.repeat(40)}})))).toMatch(/^SCORE_COMMIT_MISMATCH/);
+        expect(why(write(passing()), git({ancestor: false}))).toMatch(/^SCORE_COMMIT_MISMATCH .*not an ancestor/);
+        expect(why(write(passing()), git({diff: 'src/backtest/futuresscore.js\n'})))
+            .toMatch(/^SCORE_COMMIT_MISMATCH .*since the score commit .*futuresscore\.js/);
+        expect(why(write(passing()), git({diff: 'docs/reports/x.md\neval/futures-holdout/a.json\n'}))).toBe('ok');
+    });
+
+    test('the data and the configs: another manifest, none, another config hash, a walk-forward not run from it',
+        () => {
+            expect(why(write(passing({provenance: {dataset_manifest_sha256: null}}))))
+                .toMatch(/^SCORE_MANIFEST_MISMATCH .*null/);
+            const other = Object.assign({}, CONFIGS, {'nq-daily': HEX('9')});
+            expect(why(write(passing({provenance: {config_sha256: other}}))))
+                .toMatch(/^SCORE_CONFIG_MISMATCH .*fsd-nq-daily/);
+            expect(why(write(passing({provenance: {config_sha256: null}})))).toMatch(/^SCORE_CONFIG_MISMATCH/);
+            const unbound = Object.fromEntries(KEYS.map((k) => [k, k !== 'gc-daily']));
+            expect(why(write(passing({provenance: {config_matches_walk_forward: unbound}}))))
+                .toMatch(/^SCORE_CONFIG_MISMATCH .*gc-daily walk-forward was run from/);
+            expect(why(write(passing({provenance: {config_matches_walk_forward: null}}))))
+                .toMatch(/^SCORE_CONFIG_MISMATCH .*es-daily walk-forward/);
+        });
 });
 
 describe('the holdout sets file', () => {
@@ -177,11 +278,12 @@ describe('the re-run rule, branch by branch (pure)', () => {
         }
     });
 
-    test('the re-run uses the first attempt\'s frozen commit, code, manifest, configs and sets', () => {
+    test('the re-run uses the first attempt\'s frozen commit, code, manifest, configs, sets and score', () => {
         const previous = {frozen_commit: 'f'.repeat(40), commit: 'a'.repeat(40), dataset_manifest_sha256: HEX('d'),
-            config_sha256: CONFIGS, sets_sha256: HEX('s'), preregistration_sha256: HEX('p')};
+            config_sha256: CONFIGS, sets_sha256: HEX('s'), preregistration_sha256: HEX('p'), score_sha256: HEX('r')};
         const now = {frozenCommit: 'f'.repeat(40), head: 'b'.repeat(40), manifestSha256: HEX('d'),
-            configSha256: Object.assign({}, CONFIGS), setsSha256: HEX('s'), docSha256: HEX('p')};
+            configSha256: Object.assign({}, CONFIGS), setsSha256: HEX('s'), docSha256: HEX('p'),
+            scoreSha256: HEX('r')};
         const git = ({ancestor = true, diff = ''} = {}) => (args) => {
             if (args[0] === 'merge-base' && !ancestor) throw new Error('no');
             return args[0] === 'diff' ? diff : '';
@@ -201,6 +303,7 @@ describe('the re-run rule, branch by branch (pure)', () => {
         expect(why({manifestSha256: HEX('e')})).toMatch(/dataset manifest/);
         expect(why({configSha256: Object.assign({}, CONFIGS, {'gc-daily': HEX('e')})})).toMatch(/config hashes/);
         expect(why({setsSha256: HEX('e')})).toMatch(/holdout sets/);
+        expect(why({scoreSha256: HEX('e')})).toMatch(/INPUTS_CHANGED .*score record/);
         expect(why({docSha256: HEX('e')})).toMatch(/pre-registration/);
     });
 

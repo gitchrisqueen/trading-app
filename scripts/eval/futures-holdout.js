@@ -3,9 +3,12 @@
  * The futures holdout read (docs/go-no-go/preregistration-futures.md section 7; issue #441; docs/futures-holdout.md).
  * Backtest only: nothing here places an order or talks to an exchange.
  *
- *   npm run eval:futures-holdout -- --sets <file>                      # the one read (or the one allowed re-run)
+ *   npm run eval:futures-holdout -- --sets <file> --score <file>       # the one read (or the one allowed re-run)
  *   npm run eval:futures-holdout -- --log-rerun-cause "<one line>"     # log a re-run's cause first
  *   npm run eval:futures-holdout -- --check-freeze                     # the freeze PR: is the block readable?
+ *
+ * `--score` names the committed futures-score.json of the fsd-score run: the read is refused unless it shows the
+ * pooled out-of-sample result and A8 passed for the frozen commit, dataset manifest and configs (issue #525).
  *
  * Exit codes: 0 the read finished and its result is written; 1 refused before any bar was read; 2 the read was made
  * and did not finish (see the record under eval/futures-holdout/).
@@ -14,7 +17,7 @@
 
 const holdout = require('../../src/backtest/futuresholdout');
 
-const USAGE = 'usage: --sets <file> | --log-rerun-cause "<cause>" | --check-freeze';
+const USAGE = 'usage: --sets <file> --score <file> | --log-rerun-cause "<cause>" | --check-freeze';
 
 function parseArgs(argv) {
     if (argv.length === 1 && argv[0] === '--check-freeze') return {checkFreeze: true};
@@ -23,10 +26,12 @@ function parseArgs(argv) {
         const value = argv[i + 1];
         if (value === undefined) throw new Error(`Missing value for ${argv[i]} (${USAGE})`);
         if (argv[i] === '--sets') args.sets = value;
+        else if (argv[i] === '--score') args.score = value;
         else if (argv[i] === '--log-rerun-cause') args.cause = value;
         else throw new Error(`Unexpected argument: ${argv[i]} (${USAGE})`);
     }
     if ((args.sets === undefined) === (args.cause === undefined)) throw new Error(USAGE);
+    if (args.cause !== undefined && args.score !== undefined) throw new Error(USAGE);
     return args;
 }
 
@@ -57,7 +62,7 @@ async function main(argv, options = {}) {
                 'Decision-Log before the re-run.');
             return 0;
         }
-        await holdout.runFuturesHoldout(Object.assign({}, options, {sets: args.sets, print}));
+        await holdout.runFuturesHoldout(Object.assign({}, options, {sets: args.sets, score: args.score, print}));
         return 0;
     } catch (error) {
         print(`[futures-holdout] ${error.name || 'Error'}${error.code ? ` ${error.code}` : ''}: ${error.message}`);
