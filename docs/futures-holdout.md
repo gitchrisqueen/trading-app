@@ -17,8 +17,11 @@ has no option for it.
 2. It makes one guard call for the whole range, from the earliest warm-up start of the cells to the window end
    (`withFuturesHoldoutRead` in `src/backtest/futuresguard.js`). That call appends one line to
    `eval/futures-access.jsonl`. Inside the grant it opens, every bar is still read through `loadFuturesBars` with the
-   approval id, for a range inside the logged one, and the freeze block is read again on each call. No other line is
-   written.
+   approval id, for a range inside the logged one, and the freeze block is read again on each call. The settlements
+   that set each roll's gap (issue #555, [cme-continuous.md](cme-continuous.md), "The roll reference") are read the
+   same way: `loadFuturesSettlements` with the approval id and the same range, inside the grant, so they add no line;
+   it keeps only rows dated before the UTC day of the range's end. No other line is written, so the `--expect-lines`
+   counts below are unchanged.
 3. It replays each cell with a set once, in the order ES daily, ES hourly, NQ daily, NQ hourly, GC daily, GC hourly,
    from 2025-12-01 00:00 UTC, with warm-up bars from before the boundary. The trades stay in memory, and every console
    line (the engine's risk-limit lines among them) is held in a buffer.
@@ -158,6 +161,14 @@ it takes about as long as the score command did. A timeout or kill during it lea
 command runs, `trash` the lock and start again. The score command ran with `node --max-old-space-size=12000`; both
 blocks above give this one the same heap (`env NODE_OPTIONS=--max-old-space-size=12000`). Without it the recompute
 may run out of memory, which ends the process like a kill (only the lock is left).
+
+**Planned evidence step after the read (issue #555; not built yet, no re-run).** The roll reference assumes each
+holdout roll's settlements were public at a fixed time on the decision date (GC 12:35 CT, ES and NQ 15:30 CT) with
+the same price as the final settlement the dataset holds. That was checked on the research window only
+([research/cme-calendar-check.md](research/cme-calendar-check.md), "Roll reference: the settlement rule") and cannot
+be checked on holdout rolls before they are read. After the read, compare the raw holdout `statistics` records of
+each holdout roll's two legs (the time and price of the earliest record against the final one) and add the counts to
+the results report as an addendum. This is evidence only: whatever it shows, the attempt is not re-run.
 
 The 4-hour cap is the one of section 6 ("Runs, ids and caps"). The before and after checks are those of
 [futures-read-guard.md](futures-read-guard.md), "The access log". Exit codes: 0 the read finished and its result is

@@ -66,11 +66,12 @@ function rthBar(date, minute, price) {
  * boring 15:59 CT bar of ESH4 on those trade dates after the scenario
  * (the scenario's own trade date, 2024-01-10, then has its close, so a window can hold that day's daily point).
  * `root` writes the scenario on NQ or GC instead (see ROOTS; the default ES is unchanged), and `shift` adds that much
- * to every price of every contract (the roll's gap stays -2.5).
+ * to every price of every contract (the roll's gap stays -2.5). `settlements` (ES only) are settlement rows
+ * `{symbol, sessionDate, price, flags}` written to settlements.csv (issue #555); the default is none.
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
 function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, closeDates = [], rth = false,
-    root = 'ES', shift = 0} = {}) {
+    root = 'ES', shift = 0, settlements = []} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -104,7 +105,8 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
     const store = new Map(Object.entries(bars).filter(([, list]) => list.length).map(([symbol, list]) => [symbol,
         {rows: list.map((b) => row(shifted(b, shift))),
         fromMs: list[0].time, toMs: list[list.length - 1].time}]));
-    writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
+    const settled = settlements.map((r) => Object.assign({instrumentId: IDS[r.symbol]}, r));
+    writeDataset({outDir, defs, bars: store, settlements: settled, source: 'synthetic fixture (tests only)'});
     return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),
         to: new Date(s.end).toISOString()};
 }

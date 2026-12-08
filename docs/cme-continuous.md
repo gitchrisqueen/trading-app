@@ -32,7 +32,8 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
   Monday). The decision used only the volume of the session that had ended.
 - `backadjust.js` takes the gap on the last minute before the roll that both contracts have a bar. Across a weekend
   that is about 49 hours back, so `maxLookbackBars` defaults to 7200 minutes (5 days) here, not the 60 of the generic
-  default. A roll with no shared minute in that span refuses (`NO_REFERENCE`).
+  default. A roll with no shared minute in that span refuses (`NO_REFERENCE`). With `settlements` (the run path
+  always passes them), the gap is the final settlement spread instead; see "The roll reference" below.
 - No look-ahead: the offset of a bar depends only on rolls at or before it, and a roll's gap only on bars before it. A
   test changes every bar at and after a roll and checks the earlier bars and the gap do not move.
 - The last 5 trade dates of a contract are never held (`cmerolls.js`; GC counts from first notice day). A forced roll
@@ -46,6 +47,40 @@ const bar = heldBar(series, 10);   // {time, contract, offset, raw: {...}, adjus
 - The futures holdout (outside the holdout command's one open read, issue #441, which may reach the end of its
   logged range): `toMs` defaults to and may not pass 2025-12-01 00:00 UTC, and any input bar at or after it
   refuses (`HOLDOUT`). The read guard for the data files is the data part's (#423).
+
+## The roll reference: the final settlement spread (issue #555)
+
+Coordinator ruling of 2026-12-08 (pre-freeze), after the check of #547: for ES, NQ and GC the gap of each roll is the
+FINAL settlement spread of the trade date the roll was decided in (`decisionDate` of the schedule), old contract minus
+new contract. `continuousSeries({..., settlements, root})` applies it (`src/backtest/cmesettleref.js`); the run path
+(`futuresrun.js` `loadSeries`) reads the settlements through the guard and always passes them.
+
+- **Fallback.** When either contract has no final settlement (stat_flags bit 0) for that trade date, the roll keeps the
+  minute rule above. Every fallback is counted: `series.rollReference` holds the rule, the root, the assumed
+  publication time, the number of rolls, how many used the spread and how many fell back (with their dates and the
+  contract that lacked a settlement), and the run manifest copies it to `futures.roll_reference`. One fallback is known
+  in the research window, a GC roll.
+- **What else changes.** Only the gap, so only the offset and the adjusted prices after the roll. The applied roll
+  keeps its reference minute and both reference closes, and also records `minuteGap` and `gapSource: 'given'`. Fills
+  at a roll are unchanged: the run fills at the next open (`rollOpens`), and `rollFills` prices on the reference closes.
+- **The join.** The spread is taken at settlement time, not on the last minute before the roll. Whatever the two
+  contracts' basis moved between the settlement and that last minute now shows as a small step in the adjusted series
+  at the join (the minute rule left only the new contract's own move there). The series stays causal; the step is a
+  known limitation of a settlement-based reference.
+- **Publication time: an assumption.** The converted `settlements.csv` has no publication time, and the dataset does
+  not change, so a settlement is taken as published at a fixed US Central time on its trade date: **GC 12:35 CT, ES and
+  NQ 15:30 CT** (`PUBLISHED_AT_CT`, daylight-saving aware). The value used is the dataset's final-flag settlement; the
+  assumption is that it equals the price published at that time. The evidence is in
+  [research/cme-calendar-check.md](research/cme-calendar-check.md), "Roll reference: the settlement rule". It cannot be
+  checked on holdout rolls before they are read; [futures-holdout.md](futures-holdout.md) plans that check after the
+  read.
+- **Causality.** A settlement whose assumed publication time is at or after the roll (the new session's open, where
+  the roll fills) is refused (`SETTLEMENT_AFTER_FILL`). With the fixed times above every roll passes: the earliest roll
+  is the 17:00 CT open on the decision date's evening. A fallback roll uses no settlement and is not checked.
+- **Holdout.** A settlement row dated on or after the series' ceiling (2025-12-01, or inside the holdout read the end of
+  its range) is refused (`HOLDOUT`).
+- **BTC** dated rolls (`dateddata.js`) do not use this: a roll with no given `gap` keeps the minute rule and the same
+  record as before.
 
 ## Definition rows to contract facts
 
@@ -82,7 +117,8 @@ Assumptions to know before reading a cost:
   charged as slippage. This is a simplification, stated, not measured.
 - **Two outright legs** are the conservative model. Rolling as a calendar spread is often cheaper in practice; it is not
   modelled.
-- **The gap** comes from one minute's close of each contract at the reference minute, not from settlement prices.
+- **The gap** of the adjusted series is the final settlement spread (above); the two legs of a roll cost are still
+  priced on the reference minute's closes.
 - `facts` must match the roll's root: a symbol of another root, or a tick or tick value that is not the root's
   specification, refuses (`RangeError`).
 
@@ -90,7 +126,8 @@ Assumptions to know before reading a cost:
 
 ```bash
 npm ci
-npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.unit.test.js
+npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.unit.test.js \
+  __tests__/backtest.cmesettleref.unit.test.js
 ```
 
 ## Refusals
@@ -105,6 +142,9 @@ npx jest __tests__/backtest.cmecontinuous.unit.test.js __tests__/backtest.cme.un
 | `BAD_DEFINITION` | a tick or point value is not a positive decimal | Check the definition |
 | `NO_REFERENCE` (`BackAdjustError`) | the two contracts share no minute within `maxLookbackBars` before a roll | Fetch the missing bars; raise `maxLookbackBars` only on evidence of a long closure |
 | `NO_DATA_AFTER_ROLL` (`BackAdjustError`) | the new contract has no bar at or after its roll | Fetch the missing bars |
+| `SETTLEMENT_AFTER_FILL` (`SettleRefError`) | a settlement used is assumed published at or after its roll | Do not move the time to pass; stop and raise it on #555 (the rule needs a new ruling) |
+| `HOLDOUT` (`SettleRefError`) | a settlement row is dated on or after the series' ceiling | Read settlements through `loadFuturesSettlements` |
+| `BAD_SETTLEMENTS`, `BAD_ROOT` (`SettleRefError`) | a malformed settlement row, a final settlement that is not a positive number, two final settlements for one contract and date, or no root (or no publication time for it) | Fix the input |
 | `ExpiryError` (`CONTRACT_EXPIRING`, `NO_NEXT_CONTRACT`, `NO_EXPIRY_DATE`) | from the schedule: the next contract, or every contract with volume on the first date, is in its last 5 trade dates, or none is listed | Fix the contract list or dates |
 | `FactsError` (`NO_FEE`, `BAD_FEE`, `MISMATCH`) | a fee entry is missing, null or not a number of 0 or more; a definition disagrees with the specification | Fix the table or the definition |
 

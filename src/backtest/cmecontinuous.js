@@ -21,6 +21,7 @@ const {backAdjust} = require('./backadjust');
 const {sessionBounds} = require('./cmesessions');
 const {FUTURES_BOUNDARY_MS, activeFuturesGrant} = require('./futuresguard');
 const {PRODUCTS, parseSymbol, assertFacts, checkFacts, perSideFee, FEES} = require('./cmecontracts');
+const {PUBLISHED_AT_CT, finalSettlements, settlementRolls} = require('./cmesettleref');
 
 /** First instant of the futures holdout (2025-12-01 00:00 UTC), the boundary of futuresguard.js. */
 const FUTURES_HOLDOUT_MS = FUTURES_BOUNDARY_MS;
@@ -103,12 +104,19 @@ function scheduleToRolls(schedule) {
  * @param {number} [p.fromMs]  first bar time kept (inclusive)
  * @param {number} [p.toMs]    bar time limit (exclusive); default and ceiling: the futures holdout
  * @param {number} [p.maxLookbackBars]  default CME_MAX_LOOKBACK_BARS
+ * @param {Array<Object>} [p.settlements]  settlement rows (futuresguard.js `loadFuturesSettlements`). Given, each
+ *   roll's gap is the final settlement spread of its decision date (cmesettleref.js, issue #555), or the minute
+ *   rule when a leg has no final settlement; absent, every roll keeps the minute rule (the generic behaviour)
+ * @param {string} [p.root]  ES, NQ or GC; required with `settlements`
+ * @param {Object} [p.publishedAtCt]  assumed publication times (cmesettleref.js PUBLISHED_AT_CT, the default)
  * @returns {Object} `backAdjust`'s result: adjusted `open`..`close` for zones, `rawOpen`..`rawClose` and `contract`
- *   (an index into `contracts`) for fills, `rolls` with each reference minute and prices, `stoppedBefore`
- * @throws {ContinuousError} HOLDOUT when `toMs` or any bar passes the boundary; BAD_SCHEDULE; BackAdjustError
+ *   (an index into `contracts`) for fills, `rolls` with each reference minute and prices, `stoppedBefore`, and
+ *   `rollReference` (cmesettleref.js `reference`: the rule and its fallback count, or null without settlements)
+ * @throws {ContinuousError} HOLDOUT when `toMs` or any bar passes the boundary; BAD_SCHEDULE; BackAdjustError;
+ *   SettleRefError (HOLDOUT for a settlement dated on or after the ceiling's day, SETTLEMENT_AFTER_FILL)
  */
 function continuousSeries({minuteBars, schedule, fromMs = -Infinity, toMs = FUTURES_HOLDOUT_MS,
-    maxLookbackBars = CME_MAX_LOOKBACK_BARS}) {
+    maxLookbackBars = CME_MAX_LOOKBACK_BARS, settlements, root, publishedAtCt = PUBLISHED_AT_CT}) {
     if (!schedule || !Array.isArray(schedule.held) || schedule.held.length === 0 || !Array.isArray(schedule.rolls)) {
         throw new ContinuousError('BAD_SCHEDULE', 'schedule must be a frontMonthSchedule result');
     }
@@ -133,8 +141,17 @@ function continuousSeries({minuteBars, schedule, fromMs = -Infinity, toMs = FUTU
         }
         bars[symbol] = toStore(rows);
     }
-    return backAdjust({bars, rolls: scheduleToRolls(schedule), initial: schedule.held[0].contract, fromMs, toMs,
-        maxLookbackBars});
+    let rolls = scheduleToRolls(schedule);
+    let reference = null;
+    if (settlements !== undefined) {
+        if (!PRODUCTS[root]) throw new ContinuousError('BAD_SCHEDULE', 'a settlement reference needs ES, NQ or GC');
+        const lastDay = new Date(ceiling).toISOString().slice(0, 10);
+        ({rolls, reference} = settlementRolls({root, schedule,
+            settlements: finalSettlements(settlements, lastDay), publishedAtCt}));
+    }
+    const series = backAdjust({bars, rolls, initial: schedule.held[0].contract, fromMs, toMs, maxLookbackBars});
+    series.rollReference = reference;
+    return series;
 }
 
 /** Bar `i` of a continuous series: the held contract, its raw prices for fills and the adjusted ones for zones. */

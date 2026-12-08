@@ -12,7 +12,10 @@
  *   bars   {[contract]: store}  one store per contract, in the shape of barstore.loadBars: `length` and the
  *                               columns `time`, `open`, `high`, `low`, `close`, `volume` (time strictly increasing)
  *   rolls  [{atMs, from, to}]   ascending in `atMs`; each `from` is the contract held before it (the first `from`
- *                               is the starting contract) and equals the previous roll's `to`
+ *                               is the starting contract) and equals the previous roll's `to`. A roll may carry
+ *                               `gap` (a finite number the caller computed from data known before `atMs`, such as
+ *                               a CME settlement spread): it then replaces the minute gap below, and the applied
+ *                               roll also records `minuteGap` and `gapSource: 'given'`. Without it nothing changes.
  *
  * Rule (forward, as-of adjustment)
  *   - Bars with time < rolls[0].atMs come from the starting contract, bars in [rolls[i].atMs, rolls[i+1].atMs) from
@@ -77,6 +80,9 @@ function checkRolls(rolls, initial) {
         }
         if (roll.from !== held || roll.to === roll.from) {
             throw new BackAdjustError('BAD_ROLLS', `roll ${i} rolls out of ${roll.from} but ${held} is held`);
+        }
+        if (roll.gap !== undefined && !Number.isFinite(roll.gap)) {
+            throw new BackAdjustError('BAD_ROLLS', `roll ${i}: a given gap must be a finite number`);
         }
         previous = roll.atMs;
         held = roll.to;
@@ -205,10 +211,15 @@ function backAdjust({bars, rolls, initial, fromMs = -Infinity, toMs = Infinity,
         }
         const fromPrice = store.close[ref.i];
         const toPrice = next.close[ref.j];
-        const gap = fromPrice - toPrice;
+        const minuteGap = fromPrice - toPrice;
+        // A caller-given gap (a roll's `gap`, e.g. a CME settlement spread) replaces the minute's; a roll without one
+        // keeps the minute rule and its record is unchanged.
+        const given = roll.gap !== undefined;
+        const gap = given ? roll.gap : minuteGap;
         offset += gap;
-        applied.push({atMs: roll.atMs, from: roll.from, to: roll.to, refTimeMs: store.time[ref.i], fromPrice, toPrice,
-            gap, offsetAfter: offset});
+        const record = {atMs: roll.atMs, from: roll.from, to: roll.to, refTimeMs: store.time[ref.i], fromPrice,
+            toPrice, gap, offsetAfter: offset};
+        applied.push(given ? Object.assign(record, {minuteGap, gapSource: 'given'}) : record);
     }
 
     const f64 = (a) => Float64Array.from(a);

@@ -28,7 +28,7 @@ const path = require('path');
 const crypto = require('crypto');
 const HistoricalDataConnector = require('./historicalconnector');
 const {DatedBroker, DatedConnector, alignToTicks, rawStore} = require('./datedrun');
-const {loadFuturesBars, FUTURES_BOUNDARY_MS, activeFuturesGrant} = require('./futuresguard');
+const {loadFuturesBars, loadFuturesSettlements, FUTURES_BOUNDARY_MS, activeFuturesGrant} = require('./futuresguard');
 const {continuousSeries, definitionToContract, rollFills} = require('./cmecontinuous');
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
@@ -205,6 +205,11 @@ function dataStartMs({dataset, root, before}) {
 function provenance({dataset, root, from, to}) {
     const {top, contracts} = contractsFor({dataset, root, from, to});
     const files = {'definitions.csv': top.files['definitions.csv'].sha256};
+    // The roll reference reads the settlements (issue #555); the reader checks this sha256 too
+    if (!top.files['settlements.csv']) {
+        throw new FuturesRunError('The dataset manifest does not list settlements.csv', 'BAD_MANIFEST');
+    }
+    files['settlements.csv'] = top.files['settlements.csv'].sha256;
     for (const c of contracts) {
         checkedFile(dataset, top, c.rel);
         files[c.rel] = top.files[c.rel].sha256;
@@ -283,7 +288,11 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     }
     const schedule = frontMonthSchedule({tradeDates: sessions.map((s) => s.tradeDate), volumes,
         contracts: Object.fromEntries(contracts.map((c) => [c.symbol, c.anchors]))});
-    const series = continuousSeries({minuteBars, schedule, fromMs: from, toMs: to});
+    // The roll reference is the final settlement spread (issue #555). Settlements are read like the bars: through the
+    // guard, up to `to`, with the approval id only inside the holdout command's open read (no new log line there).
+    const settleRead = to > FUTURES_BOUNDARY_MS ? {approvalId: holdoutGrant(from, to).approvalId} : {};
+    const settlements = loadFuturesSettlements(Object.assign({dataset, from, to}, settleRead));
+    const series = continuousSeries({minuteBars, schedule, fromMs: from, toMs: to, settlements, root});
     if (series.length === 0) throw new FuturesRunError(`No ${root} bar of the held contracts in the range`, 'NO_DATA');
     if (series.stoppedBefore) {
         throw new FuturesRunError(`The data of ${series.stoppedBefore.from} ends before its roll into ` +
@@ -535,6 +544,8 @@ function summarise(connector) {
         rolls, rolls_booked: rolls.filter((r) => r.position !== 0).length, roll_fee_usd: sum('fee_usd'),
         roll_slippage_usd: sum('slippage_usd'), roll_cost_usd: sum('cost_usd'), min_adjusted_low: s.minAdjustedLow,
         schedule_rolls: s.schedule ? s.schedule.rolls.map((r) => Object.assign({}, r)) : [],
+        // The roll reference rule and its fallbacks over the whole loaded series (issue #555); dates and counts only
+        roll_reference: s.rollReference ? JSON.parse(JSON.stringify(s.rollReference)) : null,
     };
 }
 

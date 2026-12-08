@@ -378,6 +378,52 @@ describe('futures read guard', () => {
       expect(guard.activeFuturesGrant()).toBeNull();
     });
 
+    /** A dataset folder holding settlements.csv and a manifest that lists its sha256 (issue #555). */
+    function settlementsDataset(dir, lines) {
+      const text = `symbol,instrument_id,session_date,settlement_price,stat_flags\n${lines.join('\n')}\n`;
+      fs.writeFileSync(path.join(dir, 'settlements.csv'), text);
+      const sha = crypto.createHash('sha256').update(text).digest('hex');
+      const manifest = { files: { 'settlements.csv': { sha256: sha } } };
+      fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest));
+      return dir;
+    }
+
+    test('settlements past the boundary are read like bars: only inside the grant, with no new log line', async () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const dataset = settlementsDataset(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-guard-settle-')),
+        ['ESZ2025,1,2025-11-28,100,7', 'ESH2026,2,2025-12-01,101,7', 'ESH2026,2,2025-12-02,102,7']);
+      const grant = { from: B - 86400000, to: B + 86400000, approvalId: ID };
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      // outside any grant: no id refuses a range past the boundary; the id with the repo's empty freeze block too
+      expect(code(() => guard.loadFuturesSettlements({ dataset, to: grant.to }))).toBe('PAST_BOUNDARY');
+      expect(code(() => guard.loadFuturesSettlements({ dataset, ...grant }))).toBe('FREEZE_UNREADY');
+      const inside = await guard.withFuturesHoldoutRead(grant, opts, async () =>
+        guard.loadFuturesSettlements({ dataset, ...grant }));
+      // the grant ends at 2025-12-02 00:00 UTC: rows dated before that day are kept, the 2nd's held back
+      expect(inside.map((r) => r.sessionDate)).toEqual(['2025-11-28', '2025-12-01']);
+      expect(inside.heldBack).toBe(1);
+      expect(lines(evalDir)).toHaveLength(1);
+      // a settlements read with the id for a range the grant does not cover is decided as before (and logged)
+      await guard.withFuturesHoldoutRead(grant, opts, async () => {
+        expect(code(() => guard.loadFuturesSettlements({ dataset, ...grant, to: grant.to + 1, docPath: undefined })))
+          .toBe('FREEZE_UNREADY');
+      });
+      fs.rmSync(dataset, { recursive: true, force: true });
+    });
+
+    test('an open-ended settlements read with a listed id is logged like an open-ended bar read', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const dataset = settlementsDataset(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-guard-settle-')),
+        ['ESZ2025,1,2025-11-28,100,7', 'ESH2026,2,2026-03-02,101,7']);
+      const rows = guard.loadFuturesSettlements({ dataset, docPath, evalDir, now: NOW, commitSha: COMMIT,
+        approvalId: ID });
+      expect(rows.map((r) => r.sessionDate)).toEqual(['2025-11-28', '2026-03-02']);
+      expect(rows.heldBack).toBe(0);
+      expect(lines(evalDir)).toHaveLength(1);
+      expect(JSON.parse(lines(evalDir)[0])).toMatchObject({ seq: 1, approvalId: ID, from: null, to: null });
+      fs.rmSync(dataset, { recursive: true, force: true });
+    });
+
     test('inside the grant, a read outside the range, without the id or open-ended is decided as before', async () => {
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
