@@ -73,7 +73,8 @@ describe('render with the sample', () => {
     test('futures: checklist progress and no result numbers', () => {
         expect(out['futures-body']).toContain('1 of 5 steps done.');
         // The sample's one done step sorts after the open ones.
-        expect(out['futures-body'].indexOf('research runs')).toBeLessThan(out['futures-body'].indexOf('prerequisites'));
+        expect(out['futures-body'].indexOf('Run the research tests'))
+            .toBeLessThan(out['futures-body'].indexOf('Check what the freeze needs'));
         expect(out['futures-body']).toContain('This test uses licensed market data, so its numbers stay private. ' +
             'When it ends, this page shows only the verdict: passed or failed.');
         expect(out['futures-body']).not.toMatch(/until the results are published/);
