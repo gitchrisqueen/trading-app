@@ -91,6 +91,10 @@ lists its steps and settings. In short:
 Preconditions: `.github/workflows/pages.yml` is on `master`, Pages is on, and `master` is protected (see the
 credential below). Until the workflow is there, its start fails and every run ends with an `ALERT` line.
 
+The `github-pages` environment must allow deployments from `master` only, never from `dashboard-data`. The publish
+script starts the workflow on `master`, and the data branch holds only `dashboard.json`, so nothing needs that branch
+to deploy. Check it in Settings, Environments, `github-pages`, Deployment branches and tags: one rule, `master`.
+
 1. Clone the repository afresh, as a plain clone with the default fetch settings (not a worktree, not
    `--single-branch`): `git clone https://github.com/gitchrisqueen/trading-app.git <CHECKOUT>`.
 2. Create the EnvironmentFile outside the clone with mode 0600 (`install -m 600 /dev/null <ENV_FILE>`) and write the
