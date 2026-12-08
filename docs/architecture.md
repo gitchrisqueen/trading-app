@@ -167,7 +167,10 @@ in `src/engine/params.js`).
 | `curveDivisions` | 3 | curve: the supply-to-demand range is split into thirds |
 | `initialHtfReward`, `initialHtfRisk` | 1, 11 | curve: reward and risk before the first curve |
 | `pivotCount` | 2 | trend: pivot highs and lows needed |
-| `scoringRules`, `scoreMode` | `spec`, `threshold` | odds enhancers (T21), see the Odds enhancers section below |
+| `scoringRules`, `scoreMode` | `spec`, `threshold` | odds enhancers (T21), see the Odds enhancers section below. `scoreMode` is `threshold`, `seiden` or `ota` (#421, the OTA score below) |
+| `otaLimitMinScore`, `otaConfirmMinScore` (#421) | 9, 8 | `scoreMode: 'ota'` only: the score for a limit entry, and for a confirmation entry (7 and under is no trade). Spec P1, P2 |
+| `otaTimeMaxBars` (#421) | 6 | `scoreMode: 'ota'` only: the most base candles that still score the time point. Spec P3 |
+| `otaProfitFullR`, `otaProfitPartR` (#421) | 3, 2 | `scoreMode: 'ota'` only: reward over risk that scores 2 and 1 profit-margin points. Spec rule 1.2 and P4 |
 | `freshnessFreshMaxTouches`, `freshnessScoreFresh` | 1, 3 | odds enhancers: freshness score |
 | `freshnessRetestedTouches`, `freshnessScoreRetested`, `freshnessScoreStale` | 2, 1.5, 0 | odds enhancers: freshness score |
 | `strengthBestAtr`, `strengthGoodAtr` (T21) | 1.5, 1.0 | odds enhancers: leg-out range over ATR for a strength of `strengthScoreStrong` or `strengthScoreMedium`. Research defaults, untested |
@@ -441,6 +444,32 @@ golden fixtures `enhancer.profit.no_fresh_opposing` and `.supply` pin it. Spec o
 intent (`'limit'`, `'confirmation'`, or null when not accepted) and `TradingLogic` passes it to `onDecision`. Scores of
 7.5 and 8.5 occur because freshness and the profit zone score 1.5; the sheet the seiden numbers come from gives whole
 numbers only, so 8.5 as a confirmation entry and 7.5 as a skip are this change's reading (open spec question).
+
+**The `ota` score mode (#421).** `scoreMode: 'ota'` scores a zone with the six odds enhancers of the Online Trading Academy
+(OTA) sheet and maps the total to an action, as `docs/plans/ota-core-alignment.md` section 1 specifies (the spec cites the
+source). Each enhancer is its own pure function in `src/engine/otascore.js`. The five `ota` keys in the table above are not
+in `DEFAULT_PARAMS` (a key added there would change every parameter hash and so every recorded config): an absent key means
+the default, read through `otaParam`, and the keys are checked at start-up only when the mode is `ota`.
+
+| Enhancer (rule) | Points | Rule |
+|---|---|---|
+| Strength of the move (1.1) | 0 to 2 | leg-out range over ATR: `strengthBestAtr` (1.5) or more 2, `strengthGoodAtr` (1.0) or more 1 |
+| Profit margin (1.2) | 0 to 2 | room to the nearest opposing fresh zone over risk: `otaProfitFullR` (3) 2, `otaProfitPartR` (2) 1, no zone 0 |
+| Big picture (1.3) | 0 to 2 | one point for the curve (a buy on Low, a sell on High) and one for the trend (a buy on Up, a sell on Down) |
+| Retracements (1.4) | 0 to 2 | visits before the traded one: none 2, one 1, two or more 0; the visit in progress is the traded one and is not counted |
+| Time at the level (1.5) | 0 to 1 | a base of `otaTimeMaxBars` (6) candles or fewer |
+| Arrival (1.6) | 0 to 1 | 1 when no opposing zone formed after the zone's leg-out and before the bar that reached it (a sharp return) |
+
+The total is an integer from 0 to 10. Rule 1.8, the score-to-action map: `otaLimitMinScore` (9) or more is a limit entry,
+`otaConfirmMinScore` (8) is a confirmation entry, anything lower is no trade. The interface #422 builds on:
+`oddsEnhancers.decide(score, params)` returns `{accepted, entryMode, reason}` and `oddsEnhancers.entryParams(params, score)`
+gives the exit rules the entry mode, exactly as for `seiden`; the intent carries `entryMode`. The confirmation fill and the
+choice among stacked zones are not part of this mode. Start-up refusals (P21): `ota` needs `scoringRules`, `freshnessRules`
+and `exitRules` `spec` and refuses `exitPlan: 'plan2'`, because Plan #2 is exempt from the 3:1 minimum and every `ota` trade
+must meet it (`assertScoringRules`, and the backtest config check). The bracket's `oddsEnhancer` object holds the six keys
+(`strength`, `profitMargin`, `bigPicture`, `retracements`, `time`, `arrival`) instead of the four, so a decision record under
+`ota` has no `freshness` or `profitZone` entry. A queued bracket is re-scored for rule 1.4 only. `ota` keeps every bar (it
+reads the bars of a visit in progress), which is the unbounded-bar path of #134. Nothing in this change is a claim of edge.
 
 **Seiden mode and the confirmation entry (T23).** Under `scoreMode: 'seiden'` the score picks the entry mode of each
 setup, and the global `entryMode` is not used: `oddsEnhancers.entryParams(params, score)` hands `exits.applySpecPlan` the

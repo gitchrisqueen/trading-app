@@ -329,6 +329,10 @@ describe('the engine under ota chooses the zone (TRADE fixture)', () => {
     beforeEach(useFixedClock);
     afterEach(() => jest.useRealTimers());
 
+    // The six-enhancer score (#421) of these hand-built setups is not what the tests are about: take any score as a
+    // limit entry, so the zone choice alone decides the bracket
+    const LIMIT_ANY = {otaConfirmMinScore: 0, otaLimitMinScore: 1};
+
     // The TRADE fixture's demand zone is 92 (proximal) to 88 (distal); its opposing supply sits at 120.
     function setup(extraDemand, params) {
         const {tl, connector} = makeLogic({bars: {[LTF]: f.TRADE}, price: f.TRADE_PRICE, logic: {params: params}});
@@ -350,7 +354,8 @@ describe('the engine under ota chooses the zone (TRADE fixture)', () => {
     test('a stacked outer zone sets the entry and the stop; the default mode still takes the newest zone', () => {
         // Older (key 1) and farther: proximal 87.5 is 0.5 below the real zone's distal line (88)
         const outer = zone(1, 87.5, 85);
-        const ota = setup([outer], {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0});
+        const ota = setup([outer], {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0,
+            ...LIMIT_ANY});
         const intent = buyIntent(ota.se, ota);
         expect(intent.bracketOrder.entry.price).toBe(87.5);
         expect(intent.bracketOrder.stop.price).toBe(85);
@@ -361,7 +366,7 @@ describe('the engine under ota chooses the zone (TRADE fixture)', () => {
 
     test('a farther zone that does not stack is ignored under ota even when it is newer', () => {
         const newerFar = zone(f.NOW, 80, 78);
-        const ota = setup([newerFar], {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0});
+        const ota = setup([newerFar], {scoreMode: 'ota', stopBufferAtr: 0, stopBufferTicks: 0, ...LIMIT_ANY});
         expect(buyIntent(ota.se, ota).bracketOrder.entry.price).toBe(ota.real.proximal);
         const base = setup([newerFar], {stopBufferAtr: 0, stopBufferTicks: 0});
         expect(buyIntent(base.se, base)).toBeDefined();
