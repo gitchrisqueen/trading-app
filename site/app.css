@@ -204,6 +204,24 @@ th { color: var(--muted); font-weight: 600; }
 }
 .steps li.is-done { color: var(--ok); }
 .steps li span { color: var(--text); }
+.steps li[hidden], .steps-more[hidden] { display: none; }
+/* Progress above the list: the ok fill on a ruled track; the line above it says the same in words. */
+.progress {
+  -webkit-appearance: none; appearance: none; display: block; width: 100%; max-width: var(--measure); height: 12px;
+  margin: 0 0 var(--s3); border: 1px solid var(--muted); border-radius: var(--radius-control);
+  background: var(--surface-2); color: var(--ok); overflow: hidden;
+}
+.progress::-webkit-progress-bar { background: var(--surface-2); }
+.progress::-webkit-progress-value { background: var(--ok); }
+.progress::-moz-progress-bar { background: var(--ok); }
+.steps-more { color: var(--muted); margin: 0; padding: var(--s2) 0; }
+/* The fold toggle: a quiet outlined control, 44 px tall. */
+.fold {
+  font: inherit; font-weight: 600; color: var(--text); background: var(--surface); cursor: pointer;
+  min-height: 44px; margin: var(--s3) 0 0; padding: 0 var(--s3);
+  border: 1px solid var(--muted); border-radius: var(--radius-control);
+}
+.fold:hover { border-color: var(--accent); }
 
 .results { list-style: none; margin: 0; padding: 0; }
 .results li { padding: var(--s3) 0; border-bottom: 1px solid var(--rule); max-width: var(--measure); }
