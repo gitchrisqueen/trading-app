@@ -331,14 +331,17 @@ describe('what a real run may write to (#533, ruling 292)', () => {
     // argument opens at a line ending in -e ' and closes at the next single quote (JavaScript in a single-quoted
     // shell word cannot contain one); the text after that quote is shell again.
     const shell = [];
+    const js = [];
     let inNode = false;
     raw.forEach((line) => {
         if (inNode) {
             const close = line.indexOf("'");
             if (close < 0) {
+                js.push(line);
                 return;
             }
             inNode = false;
+            js.push(line.slice(0, close));
             shell.push(line.slice(close + 1));
             return;
         }
@@ -396,6 +399,27 @@ describe('what a real run may write to (#533, ruling 292)', () => {
         return out;
     };
     const code = shell.map(bare);
+
+    // Ways to spell or reach a command that the name scans below cannot see, on the raw shell lines outside the
+    // g() wrapper: a word split by an empty quote pair or by a backslash outside single quotes, ANSI-C or locale
+    // quoting, a command position that starts with a variable, and an assignment whose value is g, gh or git.
+    // Command position is read on the raw line, so three existing lines whose quoted text or continuation starts
+    // with a variable are allowed by their exact text.
+    const knownVariableStarts = [
+        'fresh "$age" || { alert "the export\'s generated_at is older than 13 hours ($age s), nothing published" \\',
+        '"$data:refs/heads/dashboard-data" ||',
+        'fresh "$age" || { alert "the published generated_at is older than 13 hours ($age s)" \\',
+        // The shell text after each node -e argument closes: the node call's own last argument.
+        '"$now")" || m=bad',
+        '"$now"',
+    ];
+    const indirection = () => shell.filter((l) => !/^\s*g\(\) \{/.test(l)).filter((l) => {
+        const unSingle = l.replace(/'[^']*'/g, "''");
+        const atCommand = /(^|[;&|(]|&&|\|\|)\s*"?\$\{?[A-Za-z_]/.test(l) && !l.includes('"$node"') &&
+            !knownVariableStarts.includes(l.trim());
+        return /[A-Za-z0-9_](''|"")[A-Za-z0-9_]/.test(l) || /[A-Za-z0-9_]\\[A-Za-z]/.test(unSingle) ||
+            /\$'|\$"/.test(l) || atCommand || /=\s*['"]?(g|gh|git)['"]?(\s|;|$)/.test(l);
+    }).map((l) => l.trim());
     const hits = (re) => shell.filter((l, i) => re.test(code[i])).map((l) => l.trim());
 
     test('the repository is the literal gitchrisqueen/trading-app, and origin must be exactly its GitHub URL', () => {
@@ -447,6 +471,7 @@ describe('what a real run may write to (#533, ruling 292)', () => {
             }
         });
         firsts.filter((f) => f !== '-c').forEach((f) => expect(allowed).toContain(f));
+        expect(indirection()).toEqual([]);
         expect(firsts.filter((f) => f === '-c')).toHaveLength(1);
         expect(firsts.length).toBeGreaterThan(10);
     });
@@ -456,6 +481,7 @@ describe('what a real run may write to (#533, ruling 292)', () => {
             'if ! gh issue view 418 -R "$repo" --json body > "$work/issue418.json"; then',
             'gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||',
         ]);
+        expect(indirection()).toEqual([]);
     });
 
     test('the credential never reaches node or a trace, and only the helper prints it, to git', () => {
@@ -468,11 +494,20 @@ describe('what a real run may write to (#533, ruling 292)', () => {
         // Every expansion of the token, quoted or not, is the helper's answer to git or the presence check.
         const helper = "-c 'credential.helper=!f() { echo username=x-access-token; " +
             "echo \"password=${GH_TOKEN}\"; }; f' \\";
-        shell.filter((l) => /\$\{?GH_TOKEN/.test(l)).forEach((l) => {
-            if (l.trim() !== helper) {
-                expect(l).toContain('[ -n "${GH_TOKEN:-}" ]');
-            }
-        });
+        const presence = '[ -n "${GH_TOKEN:-}" ] || { alert \'GH_TOKEN is not set\' "set it in the EnvironmentFile, ' +
+            '$again"; return 1; }';
+        shell.filter((l) => /\$\{?GH_TOKEN/.test(l)).forEach((l) => expect([helper, presence]).toContain(l.trim()));
+        // Indirect expansion only in the loop that checks the configuration is set.
+        expect(shell.filter((l) => /\$\{!/.test(l)).map((l) => l.trim())).toEqual(
+            ['[ -n "${!v:-}" ] || { alert "$v is not set" "set it in the EnvironmentFile, $again"; return 1; }']);
+        // The JavaScript of the node -e arguments reads only standard input: no module, process, network or file.
+        expect(js.length).toBeGreaterThan(10);
+        const reach = /require\(|import\b|child_process|process\.(env|binding|kill)|\bfetch\b|https?:|\bexec|spawn/;
+        const ghConfig = /\.hosts|\.config|gh\//;
+        expect(js.map((l) => l.replace('require("fs").readFileSync(0, "utf8")', ''))
+            .filter((l) => reach.test(l) || ghConfig.test(l)).map((l) => l.trim())).toEqual([]);
+        expect(js.filter((l) => l.includes('require(')).map((l) => l.trim())).toEqual(
+            ['try { d = JSON.parse(require("fs").readFileSync(0, "utf8")) || {}; } catch (e) {}']);
         // Nothing dumps the environment or runs text as code.
         const dumps = code.map((c) => c.replace(/\benv(\s+-u\s+[A-Z_]+)+/g, ''))
             .map((c, i) => ({l: shell[i], c}))
