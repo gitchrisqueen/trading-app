@@ -10,7 +10,20 @@
 // Pure: it reads the zone map, the price and the parameters, and nothing else.
 
 const zones = require('./zones');
-const {otaParam} = require('./params');
+
+// Parameter P7 (rule 3.3): a farther zone stacks when its proximal line is within this fraction of the inner zone's
+// height of that zone's distal line. Research default, untested. Not in DEFAULT_PARAMS: a new default there would
+// change every recorded parameter hash. A run overrides it as `otaStackGapFraction`.
+const DEFAULT_STACK_GAP_FRACTION = 0.5;
+
+/** The stack gap fraction of a run (P7): its override, else the default; throws on a negative or unusable value. */
+function stackGapFraction(p) {
+    const value = p.otaStackGapFraction !== undefined ? p.otaStackGapFraction : DEFAULT_STACK_GAP_FRACTION;
+    if (!(Number.isFinite(value) && value >= 0)) {
+        throw new Error(`otaStackGapFraction must be 0 or more; got ${value}`);
+    }
+    return value;
+}
 
 // A gap this close to the limit counts as inside it (float noise in a price difference)
 const EPS = 1e-9;
@@ -68,7 +81,7 @@ function buildStack(found, buy, p) {
     let joined = true;
     while (joined) {
         joined = false;
-        const maxGap = otaParam(p, 'otaStackGapFraction') * Math.abs(outer.proximal - outer.distal);
+        const maxGap = stackGapFraction(p) * Math.abs(outer.proximal - outer.distal);
         for (let i = 0; i < rest.length; i++) {
             if (gapBetween(buy, outer, rest[i]) <= maxGap + EPS) {
                 const member = rest.splice(i, 1)[0];
@@ -133,4 +146,4 @@ function zoneForCell(zoneMap, type, price, p) {
     return isOn(p) ? chooseZone(zoneMap, type, price, p) : zones.getLatestZone(zoneMap);
 }
 
-module.exports = {isOn, candidates, chooseZone, chooseStack, zoneForCell};
+module.exports = {DEFAULT_STACK_GAP_FRACTION, stackGapFraction, isOn, candidates, chooseZone, chooseStack, zoneForCell};

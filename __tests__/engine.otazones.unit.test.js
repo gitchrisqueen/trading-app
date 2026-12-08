@@ -11,7 +11,7 @@ const zones = require('../src/engine/zones');
 const exits = require('../src/engine/exits');
 const oddsEnhancers = require('../src/engine/oddsenhancers');
 const StrategyEngine = require('../src/engine/strategyengine');
-const {createParams, assertScoringRules, SCORE_MODES, OTA_DEFAULTS} = require('../src/engine/params');
+const {createParams, assertScoringRules, SCORE_MODES} = require('../src/engine/params');
 const SimBroker = require('../src/backtest/simbroker');
 const f = require('./fixtures/candles');
 const {makeLogic, useFixedClock, LTF} = require('./fixtures/harness');
@@ -30,23 +30,23 @@ function mapOf(...list) {
 
 const lines = (z) => [z.proximal, z.distal];
 
-describe('parameters: the ota score mode', () => {
-    test('ota is a score mode with the spec defaults for P1, P2 and P7', () => {
+describe('parameters: the ota score mode and P7', () => {
+    test('ota is a score mode and the engine starts with it', () => {
         expect(SCORE_MODES).toContain('ota');
-        expect(OTA_DEFAULTS).toEqual({otaLimitMinScore: 9, otaConfirmMinScore: 8, otaStackGapFraction: 0.5});
-        // Not in DEFAULT_PARAMS: a new default would change every recorded parameter hash
-        expect(Object.keys(P).filter((k) => k.startsWith('ota'))).toEqual([]);
         expect(() => assertScoringRules(P, false)).not.toThrow();
+        expect(() => new StrategyEngine({scoreMode: 'ota'})).not.toThrow();
     });
 
-    test.each([
-        [{otaLimitMinScore: 8}, /otaLimitMinScore must be above otaConfirmMinScore/],
-        [{otaStackGapFraction: -0.1}, /otaStackGapFraction must be 0 or more/],
-        [{otaStackGapFraction: NaN}, /otaStackGapFraction must be 0 or more/]
-    ])('refuses %j', (override, message) => {
-        expect(() => assertScoringRules(createParams(Object.assign({scoreMode: 'ota'}, override)), false))
-            .toThrow(message);
-    });
+    test('P7 defaults to 0.5, is not in DEFAULT_PARAMS (a new default changes every parameter hash) and is checked',
+        () => {
+            expect(otaZones.DEFAULT_STACK_GAP_FRACTION).toBe(0.5);
+            expect(otaZones.stackGapFraction(P)).toBe(0.5);
+            expect(otaZones.stackGapFraction({otaStackGapFraction: 0})).toBe(0);
+            expect(Object.keys(P).filter((k) => k.startsWith('ota'))).toEqual([]);
+            for (const bad of [-0.1, NaN, 'x']) {
+                expect(() => otaZones.stackGapFraction({otaStackGapFraction: bad})).toThrow(/otaStackGapFraction/);
+            }
+        });
 });
 
 describe('rule 3.1 and 3.6: candidates', () => {
@@ -201,23 +201,12 @@ describe('zoneForCell: only ota changes the choice', () => {
     });
 });
 
-describe('score to action under ota (rule 1.8) reaches the entry mode', () => {
-    test('9 or 10 limit, 8 confirmation, 7 or less no trade', () => {
-        expect(oddsEnhancers.decide(10, P).entryMode).toBe('limit');
-        expect(oddsEnhancers.decide(9, P).entryMode).toBe('limit');
-        expect(oddsEnhancers.decide(8, P).entryMode).toBe('confirmation');
-        expect(oddsEnhancers.decide(7, P).accepted).toBe(false);
-        expect(oddsEnhancers.decide(0, P).accepted).toBe(false);
-    });
-
-    test('entryParams picks the entry mode per setup whatever the global entryMode says', () => {
-        expect(oddsEnhancers.entryParams(createParams({scoreMode: 'ota', entryMode: 'limit'}), 8).entryMode)
-            .toBe('confirmation');
-        expect(oddsEnhancers.entryParams(createParams({scoreMode: 'ota', entryMode: 'confirmation'}), 9).entryMode)
-            .toBe('limit');
-        // A skipped setup gets the limit entry (it is not traded)
-        expect(oddsEnhancers.entryParams(createParams({scoreMode: 'ota', entryMode: 'confirmation'}), 3).entryMode)
-            .toBe('limit');
+describe('the entry mode is chosen per setup under ota (the score map itself is #421)', () => {
+    test('entryParams gives a copy with the entry mode of the score, not the global entryMode', () => {
+        const params = createParams({scoreMode: 'ota', entryMode: 'confirmation', minOddsEnhancerScore: 5});
+        const chosen = oddsEnhancers.entryParams(params, 6);
+        expect(chosen).not.toBe(params);
+        expect(chosen.entryMode).toBe('limit');
         // The other modes are unchanged
         const threshold = createParams({entryMode: 'confirmation'});
         expect(oddsEnhancers.entryParams(threshold, 8)).toBe(threshold);
@@ -252,22 +241,23 @@ describe('rules 2.3 to 2.6: the confirmation entry', () => {
         expect(exits.confirmationEntry('sell', 100, 102, bars)).toEqual({price: 99, time: 2});
     });
 
-    test('2.5/2.7: under ota a score of 8 builds a market entry at the confirming close, stop from the distal', () => {
+    test('2.5/2.7: under ota a confirmation entry is a market entry at the confirming close, stop past distal', () => {
         const bo = {direction: 'buy', entry: {price: 100, orderType: 'buy_limit'}, stop: {price: 98},
             target: {price: 130}};
         const market = {tick: 0.25, atr: 0, orderTypes: {buymarket: 'buy_market', sellmarket: 'sell_market'},
             barsAfterLegOut: [bar(1, 99, 99.9, 99.5), bar(2, 100.2, 101.2, 101)]};
-        const params = oddsEnhancers.entryParams(createParams({scoreMode: 'ota', stopBufferAtr: 0}), 8);
+        // Stub action: the entry mode the score map gives a score of 8 (rule 1.8, wired in by #421)
+        const params = createParams({scoreMode: 'ota', stopBufferAtr: 0, entryMode: 'confirmation'});
         expect(exits.applySpecPlan(bo, params, market)).toBe(bo);
         expect(bo.entry).toEqual({price: 101, orderType: 'buy_market'});
         expect(bo.confirmedBarTime).toBe(2);
         expect(bo.stop.price).toBeLessThan(98);
     });
 
-    test('2.7: a score of 9 under ota stays a limit entry at the proximal line', () => {
+    test('2.7: a limit entry under ota stays a limit entry at the proximal line', () => {
         const bo = {direction: 'buy', entry: {price: 100, orderType: 'buy_limit'}, stop: {price: 98},
             target: {price: 130}};
-        const params = oddsEnhancers.entryParams(createParams({scoreMode: 'ota'}), 9);
+        const params = createParams({scoreMode: 'ota', entryMode: 'limit'});
         exits.applySpecPlan(bo, params, {tick: 0.25, atr: 0, barsAfterLegOut: []});
         expect(bo.entry).toEqual({price: 100, orderType: 'buy_limit'});
     });
@@ -275,7 +265,7 @@ describe('rules 2.3 to 2.6: the confirmation entry', () => {
     test('with no confirming bar, no trade', () => {
         const bo = {direction: 'buy', entry: {price: 100, orderType: 'buy_limit'}, stop: {price: 98},
             target: {price: 130}};
-        const params = oddsEnhancers.entryParams(createParams({scoreMode: 'ota'}), 8);
+        const params = createParams({scoreMode: 'ota', entryMode: 'confirmation'});
         expect(exits.applySpecPlan(bo, params, {tick: 0.25, atr: 0, barsAfterLegOut: [],
             orderTypes: {buymarket: 'buy_market'}})).toBe(false);
     });
