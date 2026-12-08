@@ -75,6 +75,15 @@ function candidates(text) {
     return out;
 }
 
+/** The name without its trailing dots (`end.` of a sentence), without a backtracking regex. */
+function trimDots(name) {
+    let end = name.length;
+    while (end > 0 && name[end - 1] === '.') {
+        end -= 1;
+    }
+    return name.slice(0, end);
+}
+
 /** True when one dotted name is a host other than the allowed four (`fileOk`: a file extension makes it a file). */
 function isHost(name, fileOk) {
     if (name === 'localhost' || IPV4.test(name)) {
@@ -99,7 +108,7 @@ function hasHost(text) {
             const host = token.slice(url + 3).split(/[/?#]/)[0].replace(/^.*@/, '').replace(/:\d*$/, '');
             return isHost(host, false);
         }
-        return token.split(/[/:@]/).map((part) => part.replace(/\.+$/, '')).some((part) => isHost(part, true));
+        return token.split(/[/:@]/).map(trimDots).some((part) => isHost(part, true));
     });
 }
 
