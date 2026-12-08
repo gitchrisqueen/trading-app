@@ -301,15 +301,18 @@ timeout --signal=TERM 24h \
 
 ### Status
 
-The six walk-forwards can run. The scoring cannot complete until the doubled-cost re-run of a futures walk-forward
-exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
+The six walk-forwards can run, and the doubled-cost re-run of a futures walk-forward exists (`npm run
+backtest:walkforward-costs2x`, issue #473, closed): run it on each finished walk-forward, then the scoring
+([eval-futures-score.md](eval-futures-score.md)). The doubled-cost command refuses a walk-forward in which every fold
+was flat, so a scoring input needs a walk-forward that traded.
 
 ### Cost of an `ota` run (synthetic data, measured on 2026-12-08, not reproduced by CI)
 
-On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01), on a loaded
-shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
+On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01; the generator is not
+in the repo, so these measurements cannot be repeated exactly), on a loaded shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
 400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
-660 MB, the figure before issue #514 (the six-year replay did not finish in 50 minutes); the current figures are the
+660 MB (an earlier measurement whose preset is not stated here, so it does not match the one-year row of the table
+below), the figure before issue #514 (the six-year replay did not finish in 50 minutes); the current figures are the
 tables below. Real data will differ. When a timer starts an `ota` run, give it a wall-clock limit. An `ota` run is a
 window of 12 months or less, as the walk-forward folds are; Node's default heap limit is enough for such a window but
 not tested for more.
@@ -367,10 +370,19 @@ selectable candidate (none did here), and real data will differ.
 | 2 | 6G | 12 GB | about 7.5 h | about 3.5 h |
 | 3 | 6G | 18 GB | about 5 h | about 3.5 h |
 
-Every walk-forward is far under the 24 h `timeout` and under the 12 h target at every concurrency. The host has 8 CPUs
-and 31 GB, and the peak resident memory was 1.41 GB, so three runs of 6 GB each leave 13 GB free (the rule is at least
-6 GB). Three at a time is the recommendation; a fourth would meet the host's other work for CPU. The "no slowdown"
-column is an assumption: the runs share memory bandwidth and the host's other load, which no run here measured.
+Every walk-forward is far under the 24 h `timeout` and under the 12 h target (the task's own target, issue #528) at every
+concurrency. The host has 8 CPUs and 31 GB, and the peak resident memory was 1.41 GB, so three runs of 6 GB each leave
+13 GB free (the task asked for at least 6 GB free). The "no slowdown" column is an assumption: the runs share memory
+bandwidth and the host's other load, which no run here measured.
+
+**Running several at once is not tested and is not what "Run the six cells" above says.** That section runs one cell at
+a time. Whether two walk-forwards may append to the one trial ledger and write under the same `--out` folder was not
+tested, and no two runs were made at once here; the figures above show only that time and memory would allow it. The
+one measured run was started as `systemd-run --user --scope --collect -p MemoryMax=<n>G -p CPUWeight=20 nice -n 10
+timeout --signal=TERM 24h <the walk-forward command>` (the `MemoryMax` of that run is not recorded). If running
+several is ruled safe, use that form with `MemoryMax=6G`, one command per cell under its own id and log, and check
+that `npm run eval:trials` verifies the ledger afterwards. Until then, treat one at a time (about 15 h in all) as the
+plan.
 
 **The 0-OFF_GRID check on runs that fill orders (issue #521, #528).** One-fold slices of the six cell types, synthetic
 data, each 4 training runs, with their fills and `summary.refusals`: ES daily 308 fills, ES hourly 1,140, NQ daily 450,
