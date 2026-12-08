@@ -162,6 +162,9 @@ class TradingLogic {
         // Serial event queue: every external event (bar, order update, start-up step) runs one at a time,
         // in arrival order. See enqueueEvent().
         this._eventQueue = [];
+        // What the engine did with each opening-gap setup it was offered (onMinuteClose, issue #481)
+        this.gapStats = {offered: 0, no_gap: 0, taken: 0, failed: 0,
+            refused: {no_candidate: 0, no_trade_order: 0, score_or_reward_risk: 0, not_queued: 0, market_entry: 0}};
         this._eventRunning = false;
         this._eventRunningType = null;
         this._idleWaiters = [];
@@ -1899,17 +1902,28 @@ class TradingLogic {
      * no other connector does, so every other run is unchanged. Under `scoreMode: 'ota'` only.
      * @param {number} nowMs - the close of the 1-minute bar just replayed
      * @returns {Promise<?boolean>} null when there is nothing to do, else the event queue's result (true when the
-     *          setup was handled, false when its handler failed)
+     *          setup was handled, false when its handler failed). `gapStats` counts every setup offered, taken,
+     *          refused (by reason) and failed
      */
     onMinuteClose(nowMs) {
         if (this.params.scoreMode !== 'ota' || typeof this._DataConnector.getGapSetup !== 'function') {
             return Promise.resolve(null);
         }
         let setup = this._DataConnector.getGapSetup(nowMs);
-        if (!setup || !setup.gapDirection) {
+        if (!setup) {
             return Promise.resolve(null);
         }
-        return this.enqueueEvent('gapSetup', () => this.enterGapSetup(setup));
+        this.gapStats.offered++;
+        if (!setup.gapDirection) {
+            this.gapStats.no_gap++;
+            return Promise.resolve(null);
+        }
+        return this.enqueueEvent('gapSetup', () => this.enterGapSetup(setup)).then((ok) => {
+            if (ok === false) {
+                this.gapStats.failed++;
+            }
+            return ok;
+        });
     }
 
     /**
@@ -1938,11 +1952,13 @@ class TradingLogic {
         let candidate = gapCandidate(setup, {zones: found, trend: trendKey, allowed: allowed});
         if (candidate === null) {
             this.log(`Gap setup ${setup.tradeDate}: no candidate (gap ${setup.gapDirection}, trend ${trendKey})`);
+            this.gapStats.refused.no_candidate++;
             return null;
         }
         let tradeOrder = this.getGapTradeOrder(candidate.zone.zone, tf, setup);
         if (tradeOrder === false) {
             this.log(`Gap setup ${setup.tradeDate}: no trade order for the zone`);
+            this.gapStats.refused.no_trade_order++;
             return null;
         }
         let bracketOrder = tradeOrder.bracketOrder;
@@ -1950,11 +1966,13 @@ class TradingLogic {
         let rrCheck = exits.rewardRiskCheck(bracketOrder, this.params);
         if (!(score >= otaParam(this.params, 'otaConfirmMinScore')) || !rrCheck.pass) {
             this.log(`Gap setup ${setup.tradeDate}: not taken (score ${score}, R:R ${rrCheck.rr})`);
+            this.gapStats.refused.score_or_reward_risk++;
             return null;
         }
         let uid = this.queueOrder(bracketOrder, tradeOrder.targetZoneTimeStampMilli,
             tradeOrder.entryZoneTimeStampMilli, this.scoredZone(candidate.zone.zone, tf));
         if (!uid) {
+            this.gapStats.refused.not_queued++;
             return null;
         }
         this.reportDecision(bracketOrder, tradeOrder.targetZoneTimeStampMilli, tradeOrder.entryZoneTimeStampMilli,
@@ -1967,9 +1985,11 @@ class TradingLogic {
         manager.ordersQueue.delete(uid);
         if (reason !== null) {
             this.log(`Gap setup ${setup.tradeDate}: not placed (${reason})`);
+            this.gapStats.refused.market_entry++;
             return null;
         }
         await manager.placeBracketOrder(uid, bracketOrder);
+        this.gapStats.taken++;
         return uid;
     }
 

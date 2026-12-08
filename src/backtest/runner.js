@@ -249,7 +249,12 @@ async function runBacktest({connector, timeframes, replayTo = Infinity, engineFa
         if (typeof connector.getGapSetup === 'function' && typeof engine.onMinuteClose === 'function') {
             // A CME futures run (futuresrun.js): an opening-gap setup is checked when its 08:30 CT bar closes, so
             // its market order fills at the next bar's open (T28a rule 5.6). No other connector offers setups
-            await engine.onMinuteClose(bar.time + MINUTE_MS);  // (f)
+            const handled = await engine.onMinuteClose(bar.time + MINUTE_MS);  // (f)
+            if (handled === false) {
+                // The handler threw: a day read as "no gap trade" would be a silent hole in a pre-registered run
+                throw new Error(`The opening-gap handler failed at ${new Date(bar.time + MINUTE_MS).toISOString()}` +
+                    ' (see the engine log); the run is stopped, not scored with that day missing');
+            }
             await settle(connector, engine);
             await connector.deliverOrderUpdates();
             await settle(connector, engine);

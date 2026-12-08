@@ -130,7 +130,9 @@ Under `scoreMode: 'ota'`, an ES or NQ run also takes the opening-gap fade of T28
 parameters of the pre-registration (section 3): P11 the gap from the prior RTH close to the RTH open, P12 at least 0.25
 times the daily ATR(14), P13 not against the ITF trend, P14 none for GC, P20 RTH 08:30 to 15:00 CT, P22 a market order
 at any score of 8 or more. `cmesetups.buildSetups` reads the setups from the series the engine sees (adjusted prices)
-and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar.
+and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar. They are built only for
+an `ota` replay (`loadSeries` takes `setups`, `prepare` takes `scoreMode`): any other run, and the report's second load
+of the held contract's bars, builds none (issue #481).
 
 - After every 1-minute bar the runner asks the engine (`onMinuteClose`). Only the futures connector offers setups
   (`getGapSetup`), so no other run calls it. A setup is offered once, at its `orderTime`: never later in the day.
@@ -147,6 +149,14 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
   no RTH, so it is empty there.
 - Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
   5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
+
+- **What the engine did with each setup.** An `ota` run's manifest holds `futures.gap_setups`: `offered` (every
+  setup the engine was handed, one per trade date with an RTH open), `no_gap` (offered, no gap direction), `taken` (a
+  bracket was sent), `failed` (the handler threw) and `refused` by reason: `no_candidate` (no zone or trend allows
+  it), `no_trade_order` (the zone gives no bracket), `score_or_reward_risk` (under 8 or under 3:1), `not_queued` (the
+  zone-pair rule) and `market_entry` (the market-entry checks). `offered` equals `no_gap + taken + failed` plus the
+  refusals. A handler that fails stops the run with an error naming the minute: it is never read as a day with no gap
+  trade.
 
 ## Daily points (issue #465)
 

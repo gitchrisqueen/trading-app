@@ -228,8 +228,11 @@ function missingWeekdays(sessions, table, from, to) {
  * Load the range through the guard, check the calendar, schedule the held contract, build the series and cut its
  * offset to whole ticks. `rollOpens` holds the prices each roll is booked at: the new contract's first open at or
  * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
+ * The opening-gap setups (`gapSetups`, a bar object per 1-minute bar of the range, and a pass over the daily bars)
+ * are built only when `setups` is true: a replay that is not `scoreMode: 'ota'` never asks for one, and neither does
+ * the report's second load (issue #481).
  */
-function loadSeries({dataset, root, from, to}) {
+function loadSeries({dataset, root, from, to, setups = false}) {
     const {top, contracts} = contractsFor({dataset, root, from, to});
     const minuteBars = {};
     const all = [];
@@ -273,7 +276,7 @@ function loadSeries({dataset, root, from, to}) {
     aligned.rollOpens = rollOpens(aligned, minuteBars);
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
-    aligned.gapSetups = gapSetups(aligned, root);
+    aligned.gapSetups = setups ? gapSetups(aligned, root) : new Map();
     return aligned;
 }
 
@@ -418,11 +421,13 @@ function loadRange(need) {
 }
 
 /**
- * Build the replay. `broker` holds the config's broker settings; the deposit is `equityUsd`.
+ * Build the replay. `broker` holds the config's broker settings; the deposit is `equityUsd`. The gap setups are
+ * built only when `scoreMode` is 'ota'.
  * @returns {{connector: FuturesConnector, series: Object}}
  */
-function prepare({dataset, root, loadFrom, replayFrom, replayTo, timeframes, broker, feePerSideUsd, equityUsd}) {
-    const series = loadSeries({dataset, root, from: loadFrom, to: replayTo});
+function prepare({dataset, root, loadFrom, replayFrom, replayTo, timeframes, broker, feePerSideUsd, equityUsd,
+    scoreMode}) {
+    const series = loadSeries({dataset, root, from: loadFrom, to: replayTo, setups: scoreMode === 'ota'});
     const connector = new FuturesConnector({instrument: instrumentOf(root), instrumentSpec: runSpec(root),
         venue: HistoricalDataConnector.VENUES.cme, timeframes, replayFrom, series,
         broker: Object.assign({}, broker, {depositBTC: undefined, deposits: {USD: equityUsd}, feePerSideUsd,

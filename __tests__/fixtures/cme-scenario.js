@@ -38,14 +38,21 @@ function closeBar(date, price, volume) {
         high: price + 1, low: price - 1, close: price, volume};
 }
 
+/** One bar at a CT minute of the day of a trade date's own calendar day (regular session minutes). */
+function rthBar(date, minute, price) {
+    const d = new Date(Date.parse(`${date}T00:00:00Z`));
+    return {time: ctToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), minute), open: price, high: price + 1,
+        low: price - 1, close: price, volume: 1};
+}
+
 /**
  * Write the dataset into `outDir` (must not exist or be empty) and return what a test needs. `skipDates` leaves
- * those trade dates without a bar (a data gap). `start` (epoch ms) starts the bars earlier than 5 days before the
+ * those trade dates without a bar (a data gap). `rth` adds regular-session bars with opening gaps (issue #481). `start` (epoch ms) starts the bars earlier than 5 days before the
  * scenario's warm-up; from before 2023-09-06 ESU3 is held first and rolls into ESZ3 by volume on that date, at the
  * same price (a gap of 0).
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
-function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start} = {}) {
+function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, rth = false} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -57,9 +64,16 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
         const date = isoDate(ms);
         const dow = new Date(ms).getUTCDay();
         if (dow === 0 || dow === 6 || holidays.has(date) || skipDates.includes(date)) continue;
-        if (date < '2023-09-15') bars.ESU3.push(closeBar(date, 100, date >= '2023-09-06' ? 5 : 15));
-        if (date < '2023-12-15') bars.ESZ3.push(closeBar(date, 100, 10));
-        bars.ESH4.push(closeBar(date, 100 + BASIS, date >= ROLL_DECISION ? 20 : 1));
+        // With `rth`, each date also opens and closes its regular session (08:30, 08:31 and 14:59 CT) away from the
+        // 100 of the close bar: the open moves by -3, 0 or +3 from one date to the next, so the series has gaps
+        const day = Math.round(ms / DAY);
+        const move = ((day % 3) - 1) * 3;
+        const rthBars = (base) => (rth ? [510, 511, 899].map((m) => rthBar(date, m, base + move)) : []);
+        if (date < '2023-09-15') {
+            bars.ESU3.push(...rthBars(100), closeBar(date, 100, date >= '2023-09-06' ? 5 : 15));
+        }
+        if (date < '2023-12-15') bars.ESZ3.push(...rthBars(100), closeBar(date, 100, 10));
+        bars.ESH4.push(...rthBars(100 + BASIS), closeBar(date, 100 + BASIS, date >= ROLL_DECISION ? 20 : 1));
     }
     for (const b of s.bars) bars.ESH4.push(Object.assign({}, b, {open: b.open + BASIS, high: b.high + BASIS,
         low: b.low + BASIS, close: b.close + BASIS}));
