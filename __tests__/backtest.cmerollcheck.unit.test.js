@@ -99,10 +99,12 @@ describe('gold roll report', () => {
             {symbol: 'GCM2021', firstNotice: '2021-05-28', lastTradeDate: '2021-06-28'}]);
     });
 
-    test('the secondary source dates (gold 2026 and 2027, from a public calendar) equal the rule', () => {
-        const dates = [[2026, 8, '2026-07-31', '2026-08-27'], [2026, 12, '2026-11-30', '2026-12-29'],
-            [2027, 2, '2027-01-29', '2027-02-24'], [2027, 4, '2027-03-31', '2027-04-28'],
-            [2027, 6, '2027-05-28', '2027-06-28'], [2027, 8, '2027-07-30', '2027-08-27']];
+    test('the 16 secondary source dates (gold GCQ6 to GCV7, from a public calendar) equal the rule', () => {
+        const dates = [[2026, 8, '2026-07-31', '2026-08-27'], [2026, 10, '2026-09-30', '2026-10-28'],
+            [2026, 12, '2026-11-30', '2026-12-29'], [2027, 2, '2027-01-29', '2027-02-24'],
+            [2027, 4, '2027-03-31', '2027-04-28'], [2027, 6, '2027-05-28', '2027-06-28'],
+            [2027, 8, '2027-07-30', '2027-08-27'], [2027, 10, '2027-09-30', '2027-10-27']];
+        expect(dates).toHaveLength(8);
         for (const [y, m, notice, last] of dates) {
             expect(roll.nthLastBusinessDay(y, m - 1, 3, HOLIDAYS)).toBe(last);
             expect(roll.nthLastBusinessDay(y, m - 2, 1, HOLIDAYS)).toBe(notice);
