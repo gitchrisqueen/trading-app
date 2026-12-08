@@ -9,7 +9,8 @@ const os = require('os');
 const path = require('path');
 const check = require('../src/backtest/cmecalendarcheck');
 const {expectedDayTable} = require('../src/backtest/cmecalendar');
-const {sessionBounds} = require('../src/backtest/cmesessions');
+const {sessionBounds, ctToUtc} = require('../src/backtest/cmesessions');
+const {reconciledCalendar} = require('../src/backtest/cmecalendar');
 const {FUTURES_BOUNDARY_MS} = require('../src/backtest/futuresguard');
 const script = require('../scripts/data/check-cme-calendar');
 
@@ -201,30 +202,30 @@ describe('report text', () => {
     });
 });
 
+const BAR_HEADER = 'time_ms,open,high,low,close,volume';
+const SECRET_PRICE = '4321.75';
+
+/** A dataset in the converter's layout with one ES contract: two bars on 2024-07-02, one past the boundary. */
+function dataset(defs) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cme-check-test-'));
+    const contract = path.join(dir, 'ES', 'ESU2024');
+    fs.mkdirSync(contract, {recursive: true});
+    const times = [...dayTimes('2024-07-02'), ...dayTimes('2024-07-03', 735), FUTURES_BOUNDARY_MS + MIN];
+    const csv = `${BAR_HEADER}\n${times.map((t) => `${t},${SECRET_PRICE},${SECRET_PRICE},${SECRET_PRICE},` +
+        `${SECRET_PRICE},9`).join('\n')}\n`;
+    fs.writeFileSync(path.join(contract, 'bars.csv'), csv);
+    const entry = {rows: times.length, sha256: crypto.createHash('sha256').update(csv).digest('hex'),
+        from_ms: times[0], to_ms: times[times.length - 1]};
+    fs.writeFileSync(path.join(contract, 'manifest.json'), JSON.stringify({resolution: '1',
+        files: {'bars.csv': entry}}));
+    fs.mkdirSync(path.join(dir, 'ES', 'not-a-contract'));
+    fs.writeFileSync(path.join(dir, 'manifest.json'), '{"format":"cme-futures-1"}');
+    fs.writeFileSync(path.join(dir, 'definitions.csv'), defs || `${check.DEFINITIONS_HEADER}\n` +
+        `ESU2024,1,ES,${Date.UTC(2024, 8, 20)},0.25,50,IPNT,USD,ESU4\n`);
+    return dir;
+}
+
 describe('check script', () => {
-    const BAR_HEADER = 'time_ms,open,high,low,close,volume';
-    const SECRET_PRICE = '4321.75';
-
-    /** A dataset in the converter's layout with one ES contract: two bars on 2024-07-02, one past the boundary. */
-    function dataset(defs) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cme-check-test-'));
-        const contract = path.join(dir, 'ES', 'ESU2024');
-        fs.mkdirSync(contract, {recursive: true});
-        const times = [...dayTimes('2024-07-02'), ...dayTimes('2024-07-03', 735), FUTURES_BOUNDARY_MS + MIN];
-        const csv = `${BAR_HEADER}\n${times.map((t) => `${t},${SECRET_PRICE},${SECRET_PRICE},${SECRET_PRICE},` +
-            `${SECRET_PRICE},9`).join('\n')}\n`;
-        fs.writeFileSync(path.join(contract, 'bars.csv'), csv);
-        const entry = {rows: times.length, sha256: crypto.createHash('sha256').update(csv).digest('hex'),
-            from_ms: times[0], to_ms: times[times.length - 1]};
-        fs.writeFileSync(path.join(contract, 'manifest.json'), JSON.stringify({resolution: '1',
-            files: {'bars.csv': entry}}));
-        fs.mkdirSync(path.join(dir, 'ES', 'not-a-contract'));
-        fs.writeFileSync(path.join(dir, 'manifest.json'), '{"format":"cme-futures-1"}');
-        fs.writeFileSync(path.join(dir, 'definitions.csv'), defs || `${check.DEFINITIONS_HEADER}\n` +
-            `ESU2024,1,ES,${Date.UTC(2024, 8, 20)},0.25,50,IPNT,USD,ESU4\n`);
-        return dir;
-    }
-
     test('run prints dates, times and counts for the research window and never a price or the data path', () => {
         const dir = dataset();
         const out = [];
@@ -257,6 +258,109 @@ describe('check script', () => {
         expect(() => script.parseArgs(['--what'])).toThrow(/unknown argument/);
         expect(() => script.parseArgs(['--roots', 'CL'])).toThrow(/must be from/);
         expect(() => script.run([])).toThrow(/--data is required/);
-        expect(script.parseArgs(['--data', 'x', '--roots', 'GC,ES'])).toEqual({data: 'x', roots: ['GC', 'ES']});
+        expect(script.parseArgs(['--data', 'x', '--roots', 'GC,ES'])).toEqual({data: 'x', roots: ['GC', 'ES'], missingMinutes: false});
+    });
+});
+
+describe('missing-minute counts (issue #513)', () => {
+    // Winter weekdays 2024-01-08 to 2024-01-12 (full), Presidents Day 2024-02-19 (abbreviated, left out)
+    const open = (date, minute) => {
+        const d = new Date(Date.parse(`${date}T00:00:00Z`));
+        return ctToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), minute);
+    };
+    const DAYS = ['2024-01-08', '2024-01-09', '2024-01-10', '2024-01-11', '2024-01-12'];
+    /** Every minute of the window of `date` (CT minutes from `a` up to but not including `b`), less `drop`. */
+    function minutes(date, a, b, drop = () => false) {
+        const out = [];
+        for (let m = a; m < b; m++) if (!drop(m)) out.push(open(date, m));
+        return out;
+    }
+    const calendarOf = (root, dates) => reconciledCalendar(dates.map((d) => ({tradeDate: d,
+        firstMs: sessionBounds(d).openMs, lastEndMs: sessionBounds(d).closeMs, minutes: 1380})), root);
+    const report = (root, times, dates = DAYS) => check.missingMinutesReport({root, times,
+        calendar: calendarOf(root, dates), fromDate: dates[0], toDate: dates[dates.length - 1]});
+    const es = (drops) => DAYS.flatMap((d) => minutes(d, 510, 900, drops[d]));
+
+    test('days fall into the five buckets, and the prior-close bar is the last window minute', () => {
+        const drops = {'2024-01-08': () => false, '2024-01-09': (m) => m === 600, '2024-01-10': (m) => m < 513,
+            '2024-01-11': (m) => m >= 600 && m < 610, '2024-01-12': (m) => m < 600};
+        const r = report('ES', es(drops));
+        expect(r).toMatchObject({fullCalendarDays: 5, abbreviatedOrClosedWeekdays: 0, closeBarMissing: 0,
+            buckets: {'0': 1, '1': 1, '2-5': 1, '6-15': 1, '>15': 1}, maxMissingMinutes: null});
+        expect(Object.keys(r.buckets)).toEqual(check.MISSING_BUCKETS);
+        const noClose = report('ES', es({'2024-01-08': (m) => m === 899, '2024-01-09': (m) => m >= 898}));
+        expect(noClose.closeBarMissing).toBe(2);
+        expect(noClose.buckets).toMatchObject({'0': 3, '1': 1, '2-5': 1});
+    });
+
+    test('the value is the smallest one that keeps 95% of the full days, and null above 15', () => {
+        // 20 full weekdays (2024-01-22 to 2024-02-16): one day short by 3 minutes is 95% kept at 3 and 90% at 0 to 2
+        const dates = [];
+        for (let ms = Date.parse('2024-01-22T00:00:00Z'); dates.length < 20; ms += 86400000) {
+            const dow = new Date(ms).getUTCDay();
+            if (dow !== 0 && dow !== 6) dates.push(new Date(ms).toISOString().slice(0, 10));
+        }
+        const times = (shortBy) => dates.flatMap((d, i) => minutes(d, 510, 900, (m) => i < shortBy.length && m < 510 +
+            shortBy[i]));
+        const one = report('ES', times([3]), dates);
+        expect([one.fullCalendarDays, one.maxMissingMinutes]).toEqual([20, 0]); // 19 of 20 is 95%
+        const two = report('ES', times([3, 3]), dates);
+        expect(two.maxMissingMinutes).toBe(3);
+        expect(report('ES', times([15, 15]), dates).maxMissingMinutes).toBe(15);
+        expect(report('ES', times([16, 16]), dates).maxMissingMinutes).toBeNull();
+        expect(report('ES', times([]), dates).maxMissingMinutes).toBe(0);
+    });
+
+    test('an abbreviated or closed weekday is left out; a missing day counts as more than 15', () => {
+        const dates = ['2024-02-16', '2024-02-19', '2024-02-20', '2024-02-21'];
+        const times = [...minutes(dates[0], 510, 900), ...minutes(dates[1], 510, 720), ...minutes(dates[2], 510, 900)];
+        const r = check.missingMinutesReport({root: 'ES', times, calendar: calendarOf('ES', dates),
+            fromDate: '2024-02-16', toDate: '2024-02-21'});
+        expect(r.abbreviatedOrClosedWeekdays).toBe(1);
+        expect(r.fullCalendarDays).toBe(3);
+        expect(r.buckets).toMatchObject({'0': 2, '>15': 1});
+        expect(r.closeBarMissing).toBe(1);
+        expect(report('ES', [], DAYS).buckets['>15']).toBe(5);
+    });
+
+    test('GC counts its own provisional window and never the ES one', () => {
+        const gc = DAYS.flatMap((d, i) => minutes(d, 440, 750, (m) => i === 0 && m === 600));
+        const r = report('GC', gc);
+        expect(r).toMatchObject({fullCalendarDays: 5, closeBarMissing: 0, buckets: {'0': 4, '1': 1}});
+        expect(r.window).toMatch(/GC count window 07:20 to 12:30 CT/);
+        expect(check.GC_COUNT_WINDOW_CT).toEqual({open: 440, close: 750});
+    });
+
+    test('the text holds the rule, the counts and the value, and never a price or a path', () => {
+        const text = check.formatMissingReport([report('ES', es({})), report('NQ', es({'2024-01-08': (m) => m < 530}))]);
+        expect(text).toContain('rule: the smallest maxMissingMinutes that keeps at least 95%');
+        expect(text).toContain('ES missing minutes, trade dates 2024-01-08 to 2024-01-12, RTH 08:30 to 15:00 CT');
+        expect(text).toContain('days by missing minutes: 0: 5, 1: 0, 2-5: 0, 6-15: 0, >15: 0');
+        expect(text).toContain('maxMissingMinutes: 0');
+        expect(text).toContain('maxMissingMinutes: more than 15: STOP');
+        expect(text).toContain('days missing the prior-close bar: 0');
+    });
+
+    test('the script prints the section only with --missing-minutes, through the loader it is given', () => {
+        const dir = dataset();
+        const asked = [];
+        const load = (args) => {
+            asked.push(args);
+            // The evening bar at 15:59 CT keeps each session whole, as in a real series
+            return {time: DAYS.flatMap((d) => [...minutes(d, 510, 900), open(d, 959)])};
+        };
+        const run = (argv) => {
+            const out = [];
+            script.run(argv, (line) => out.push(line), () => new Date(Date.UTC(2026, 11, 8)), load);
+            return out.join('\n');
+        };
+        expect(run(['--data', dir, '--roots', 'ES'])).not.toContain('Missing-minute counts');
+        expect(asked).toHaveLength(0);
+        const text = run(['--data', dir, '--roots', 'ES', '--missing-minutes']);
+        expect(text).toContain('Missing-minute counts');
+        expect(text).toContain('ES missing minutes, trade dates 2019-05-01 to 2025-11-28, RTH 08:30 to 15:00 CT');
+        expect(asked).toEqual([{dataset: path.resolve(dir), root: 'ES', from: Date.UTC(2018, 11, 1),
+            to: FUTURES_BOUNDARY_MS}]);
+        expect(script.parseArgs(['--data', 'x', '--missing-minutes']).missingMinutes).toBe(true);
     });
 });

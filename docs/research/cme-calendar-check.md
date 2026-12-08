@@ -179,6 +179,49 @@ summaries of the notices:
 
 No question to the owner is open for the two notices; the data and these secondary sources agree.
 
+## Missing RTH minutes and `maxMissingMinutes` (issue #513)
+
+Run on **2026-12-08** on the final converted dataset (top-level manifest sha256
+`0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`; the sections above were run on an earlier conversion,
+sha256 `1b7d82c7...`). Command, from a checkout with the dataset under `data/`:
+
+```bash
+node scripts/data/check-cme-calendar.js --data data/cme --missing-minutes
+```
+
+**What was read.** The bar times of the series a run sees (the held contracts of each root, `loadSeries`, which reads
+through `loadFuturesBars`), only before 2025-12-01 00:00 UTC, with no approval id, from 2018-12-01 for the warm-up.
+Only the start time of each bar is kept. The counts cover trade dates 2019-05-01 to 2025-11-28. No price, return,
+volume, range, zone or setup count was computed or printed, and `data/cme.raw` was not read.
+
+**The rule** (coordinator ruling 2026-12-08, fixed before the counts were read). `maxMissingMinutes` is the smallest
+whole number of minutes that keeps at least 95% of the full-calendar days, where a full-calendar day is a weekday the
+reconciled calendar says is open and not abbreviated (session close 16:00 CT). A day is kept at `m` when its RTH has at
+most `m` minutes with no bar. If that needs more than 15 minutes for any root, nothing is merged and the question
+goes back to the coordinator. Separately, whatever the value, a day gives no gap setup unless the prior day has the bar
+of its last RTH minute (14:59 CT on a full day; its own last minute on an abbreviated one): `gapSkipped` is
+`'prior-close-bar-missing'` (`buildSetups`).
+
+| Root | Window counted | Full-calendar days | 0 missing | 1 | 2 to 5 | 6 to 15 | more than 15 | Days without the prior-close bar | `maxMissingMinutes` |
+|---|---|---|---|---|---|---|---|---|---|
+| ES | RTH 08:30 to 15:00 CT (390 minutes) | 1642 | 1638 | 0 | 0 | 4 | 0 | 0 | 0 |
+| NQ | RTH 08:30 to 15:00 CT (390 minutes) | 1642 | 1638 | 0 | 0 | 4 | 0 | 0 | 0 |
+| GC | 07:20 to 12:30 CT (310 minutes), provisional | 1646 | 1642 | 2 | 0 | 0 | 2 | 2 | 0 |
+
+Weekdays left out as abbreviated or closed: ES 76, NQ 76, GC 72. Check: 1638 of 1642 full-calendar days (99.76%) have
+no missing minute for ES and NQ, and 1642 of 1646 (99.76%) for GC, which is above 95% already at 0 minutes, so the
+rule's smallest value is **0 for ES, 0 for NQ and 0 for GC**. No root needs more than 15 minutes. The values are
+`PRODUCTS[root].maxMissingMinutes` in `src/backtest/cmecontracts.js`; 0 is also the default `buildSetups` used before,
+so no gap setup changes except through the prior-close-bar guard, which dropped no ES or NQ day in this window (0
+days without the bar).
+
+GC has no verified RTH (P14), so no gap setup is ever built for it and its count does not decide anything today. Its
+window is a stand-in so that the table has a gold row: it ends at the 12:30 CT settlement time named in
+`docs/research/futures-session-model.md` and starts at 07:20 CT, the start of the old floor hours (an assumption: no
+CME page for it was read). Replace it, and re-run the command, before gold gets a gap setup.
+
+For the freeze PR: the text can cite this table, the rule above, the three values and the manifest sha256.
+
 ## For the freeze PR (calendar and specifications)
 
 No value the futures pre-registration fixes changes: tick sizes, point values and the USD tick values behind its cost

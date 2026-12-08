@@ -144,13 +144,17 @@ market order of rule 5.6 stay there.
   `calendarVerified`.
 - **The prior close is the true RTH close.** Each record carries `priorCloseTime` (the start of the bar the prior close
   comes from), `priorRthMinutes` (the RTH bars the prior date had) and `priorRthExpectedMinutes` (390 on a full day,
-  fewer on an abbreviated one). When the prior RTH is truncated or holed (more than `maxMissingMinutes`, default 0,
-  missing) the date has **no gap**: `gap` and `gapDirection` are null and `gapSkipped` is `'prior-rth-incomplete'`. When
-  the calendar has RTH on a weekday between the prior record and this one and the data has no RTH bar that day, the
+  fewer on an abbreviated one). When the prior RTH is truncated or holed (more than `maxMissingMinutes` missing) the
+  date has **no gap**: `gap` and `gapDirection` are null and `gapSkipped` is `'prior-rth-incomplete'`. Whatever the
+  allowance, a prior day without the bar of its last RTH minute (14:59 CT on a full day) also gives no gap
+  (`'prior-close-bar-missing'`, coordinator ruling 2026-12-08). `maxMissingMinutes` is one value per root, in
+  `PRODUCTS[root].maxMissingMinutes` (issue #513): the smallest that keeps 95% of the research window's full-calendar
+  days, 0 for ES, NQ and GC (counts in [research/cme-calendar-check.md](research/cme-calendar-check.md)). `buildSetups`
+  alone defaults to 0. When the calendar has RTH on a weekday between the prior record and this one and the data has no RTH bar that day, the
   prior close is not from the previous session and `gapSkipped` is `'prior-day-missing'`. A real minute with no trade
-  also prints no bar, so a quiet minute counts as a hole at the default; raise `maxMissingMinutes` only with a reason
-  written down. The record also carries its own `rthMinutes`, `rthExpectedMinutes`, `abbreviated` (the close is before
-  16:00 CT) and `closeMinuteCt`.
+  also prints no bar, so a quiet minute counts as a hole at 0; raise `maxMissingMinutes` only with a reason
+  written down (the counts show 0 is enough on the research window). The record also carries its own `rthMinutes`,
+  `rthExpectedMinutes`, `abbreviated` (the close is before 16:00 CT) and `closeMinuteCt`.
 - **A partial first hour has no first-hour setup.** `firstHour` is null, and `firstHourFlag` says why, when the RTH
   ends before 09:30 CT (`'early-close'`), the first bar is after 08:30 CT (`'late-open'`) or more than
   `maxMissingMinutes` of the 60 minutes have no bar (`'missing-bars'`). `firstHourMinutes` is the bars it had.
