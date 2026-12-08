@@ -156,9 +156,11 @@ A run with `cmeFutures` ([futures-run.md](futures-run.md)) gets the same random 
   trader and charged the fee. Its stop and target move by the roll's difference, as the run's resting orders do. This is
   checked by hand-worked rolls, not against the run's broker. A decision on the last bar before a
   roll is not drawn, because its entry would fill on another contract.
-- **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says; one the
-  entry bar closed beyond, or that a bar opens through on the next bar, takes liquidity and pays the slippage, as the
-  simulated broker does for any run.
+- **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says. The one
+  exception is the broker's rule for any run: when the bar right after entry opens through the target and the entry bar
+  closed at or beyond it, the order was marketable on arrival, takes liquidity at max(T, open - slippage) for a long
+  or min(T, open + slippage) for a short, and pays the taker slippage. Any other bar that opens through the target fills
+  at T (or at the open under `restingGapFill: open`) with no slippage.
 - **Bars with a gap.** A decision bar needs the next minute to exist, so no random trade enters across the daily halt or
   a weekend, but a trade already open may be held across one, as the run's may.
 - **No holds.** `buy_and_hold` and `strategy_beside` are `null` for a futures run, with `buy_and_hold_reason` saying why:
