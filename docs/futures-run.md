@@ -25,7 +25,8 @@ Backtest only: nothing places an order or talks to an exchange.
 ## The config
 
 - `cmeFutures.dataset` is the folder `scripts/data/fetch-databento-futures.js` wrote (its top-level `manifest.json`,
-  `definitions.csv` and `<ROOT>/<SYMBOL>/` folders). `cmeFutures.root` is `ES`, `NQ` or `GC`.
+  `definitions.csv` and `<ROOT>/<CONTRACT>/` folders, a contract name such as `ESZ2018`; see cme-futures-data.md).
+  `cmeFutures.root` is `ES`, `NQ` or `GC`.
 - Costs are stated, never defaulted: `cmeFutures.feePerSideUsd` (USD per contract per side, on every fill) and
   `broker.slippageTicks` are required. The pre-registered values (section 5) are ES and NQ 2.30, GC 2.55, 2 ticks;
   `PREREGISTERED_COSTS` in `futuresrun.js` holds them and a test checks them against the document. `FEES` in

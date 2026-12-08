@@ -147,10 +147,10 @@ describe('run', () => {
     const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
     const { manifest } = await fetchScript.run(base({ out }), { client, apiKey: KEY, now: NOW, dataRoot });
     const barFiles = Object.keys(manifest.files).filter((f) => f.endsWith('bars.csv'));
-    expect(barFiles).toEqual(['ES/ESZ5/bars.csv', 'GC/GCZ5/bars.csv']);
+    expect(barFiles).toEqual(['ES/ESZ2025/bars.csv', 'GC/GCZ2025/bars.csv']);
     for (const entry of Object.values(manifest.files)) expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(manifest.summary).toMatchObject({ contracts: 2, bar_rows: 2, settlements: 2 });
-    expect(fs.readFileSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'), 'utf8')).toContain(',1,2,1,2,5\n');
+    expect(fs.readFileSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'), 'utf8')).toContain(',1,2,1,2,5\n');
     const download = calls.find((c) => c.url.endsWith('timeseries.get_range'));
     expect(download.init.headers.Authorization).toBe(`Basic ${Buffer.from(`${KEY}:`).toString('base64')}`);
     const form = new URLSearchParams(String(download.init.body));
@@ -401,7 +401,38 @@ describe('recovery and warnings', () => {
       if (saved !== undefined) process.env.DATABENTO_API_KEY = saved;
     }
     expect(spy).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'))).toBe(true);
+  });
+
+  test('--convert-only converts raw files that reuse a raw symbol (ESZ8, 2018 and 2028), no download', async () => {
+    const { dataRoot, out } = setup();
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      if (form.get('schema') !== 'definition') return res;
+      const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+        'unit_of_measure_qty,unit_of_measure,currency';
+      const row = (id, year) => `0,ESZ8,${id},ES,F,${exp(year, 11, 21)},${px(0.25)},${px(50)},USD,USD`;
+      const text = [head, row(10, 2018), row(11, 2028)].join('\n');
+      return { ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) };
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const opts = base({ out, roots: 'ES' });
+    // The fixture has one bar for id 10 and one for id 11: each goes to its own contract.
+    const run = await fetchScript.run(opts, { client, apiKey: KEY, now: NOW, dataRoot });
+    const bars = Object.keys(run.manifest.files).filter((k) => k.endsWith('bars.csv'));
+    expect(bars).toEqual(['ES/ESZ2018/bars.csv', 'ES/ESZ2028/bars.csv']);
+    // Rebuild from the same raw files with no request and no key.
+    fs.rmSync(out, { recursive: true });
+    const spy = jest.fn();
+    const deps = { client: { getCost: spy, download: spy }, now: NOW, dataRoot };
+    const again = await fetchScript.run({ ...opts, convertOnly: true }, deps);
+    expect(Object.keys(again.manifest.files).filter((k) => k.endsWith('bars.csv'))).toEqual(bars);
+    expect(spy).not.toHaveBeenCalled();
+    const defs = fs.readFileSync(path.join(out, 'definitions.csv'), 'utf8');
+    expect(defs).toContain('ESZ2018,10,ES,');
+    expect(defs).toContain('ESZ2028,11,ES,');
   });
 
   test('--convert-only refuses a missing or incomplete raw folder, a used output and --price-only', async () => {
@@ -868,7 +899,7 @@ describe('batch jobs for ohlcv-1m (#437 item 6)', () => {
     expect(names(again).filter((n) => n === 'metadata.get_cost').length).toBe(0);
     expect(lines.some((l) => l.includes('already submitted') && l.includes('not billed again'))).toBe(true);
     expect(fetchScript.openLedger(`${out}.raw`).total()).toBe(3);
-    expect(fs.existsSync(path.join(out, 'ES', 'ESZ5', 'bars.csv'))).toBe(true);
+    expect(fs.existsSync(path.join(out, 'ES', 'ESZ2025', 'bars.csv'))).toBe(true);
   });
 
   test('the poll is bounded and says how to go on; expired, missing and odd states are refused', async () => {
