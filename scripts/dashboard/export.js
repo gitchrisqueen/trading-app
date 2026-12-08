@@ -12,9 +12,9 @@
  *
  * An input that is absent or cannot be read becomes an explained empty state. The output is checked with
  * `assertPublicSafe` (src/dashboard/leak.js) and the schema check before it is written; on any hit nothing is written.
- * `--denylist` (sha256 of each denied term, one per line) is required: account user names and the internal system name
- * are caught only through it. The command makes no network call and writes nothing but `--out` (through a temporary
- * file in the same folder, then a rename).
+ * `--denylist` (sha256 of each denied term, one per line, at least one) is required: account user names and the
+ * internal system name are caught only through it. The command makes no network call and writes nothing but `--out`
+ * (through a temporary file in the same folder, then a rename).
  *
  * Exit code: 0 written, 1 refused (a leak, a schema problem or a failed write), 2 a usage error.
  */
@@ -105,15 +105,25 @@ function run(argv, {log = console.error} = {}) {
     try {
         opts = parseArgs(argv);
         denyHashes = parseDenylist(fs.readFileSync(opts.denylist, 'utf8'));
+        if (denyHashes.length === 0) {
+            throw new Error('the denylist has no terms');
+        }
     } catch (err) {
         log(`dashboard export: ${err.code === 'ENOENT' ? 'the denylist file does not exist' : err.message}`);
         return 2;
     }
-    const doc = buildDashboard({nowMs: opts.nowMs,
-        paperLedger: readInput(opts['paper-ledger'], readLedger),
-        watchStatus: readInput(opts['watch-status'], readWatch),
-        testnetLog: readInput(opts['testnet-log'], (file) => readOrderLog(file, {alert: () => {}})),
-        issue418: readInput(opts['issue418-json'], readIssue), denyHashes});
+    let doc;
+    try {
+        doc = buildDashboard({nowMs: opts.nowMs,
+            paperLedger: readInput(opts['paper-ledger'], readLedger),
+            watchStatus: readInput(opts['watch-status'], readWatch),
+            testnetLog: readInput(opts['testnet-log'], (file) => readOrderLog(file, {alert: () => {}})),
+            issue418: readInput(opts['issue418-json'], readIssue), denyHashes});
+    } catch (err) {
+        // No message and no stack: either could quote an input or a path into a public log.
+        log('dashboard export: build failed, nothing written');
+        return 1;
+    }
     const problems = validateDashboard(doc);
     try {
         if (problems.length) {
@@ -126,7 +136,8 @@ function run(argv, {log = console.error} = {}) {
     }
     const tmp = path.join(path.dirname(opts.out), `.${path.basename(opts.out)}.${process.pid}.tmp`);
     try {
-        fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, {mode: 0o644});
+        // `wx`: created new, never through a file or link already at that name.
+        fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, {mode: 0o644, flag: 'wx'});
         fs.renameSync(tmp, opts.out);
     } catch (err) {
         fs.rmSync(tmp, {force: true});

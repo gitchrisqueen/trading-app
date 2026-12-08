@@ -35,6 +35,12 @@ const TESTNET_NOTE = 'Tests the order path, not the strategy.';
 const QUIET_OUTCOMES = ['filled', 'hold', 'skip'];
 const ORDER_STATES = {fill: 'filled', order_refused: 'refused', cancel: 'cancelled'};
 const MAX_ORDERS = 50;
+/**
+ * A #418 checklist line that could carry a T28 result is withheld: a percentage, an R multiple, a decimal figure, or a
+ * result word. The page shows T28 progress only, never a result.
+ */
+const RESULT_TEXT = new RegExp(['\\d\\s*%', '\\d(?:\\.\\d+)?R\\b', '\\d\\.\\d',
+    '\\b(?:results?|sharpe|pnl|p&l|returns?|drawdowns?|profits?|loss(?:es)?|verdict)\\b'].join('|'), 'i');
 const REPO = 'https://github.com/gitchrisqueen/trading-app';
 const PAST_RESULTS = Object.freeze([
     {title: 'Go/no-go verdict (backtest, 2026-12-05)',
@@ -100,7 +106,8 @@ function carryPaper(ledger, watch, nowMs, clean) {
         !decided.has(a.pointMs)).map((a) => a.pointMs)).size;
     const last = decisions[decisions.length - 1];
     if (last) {
-        Object.assign(section.signal, {annualised: num(last.annualisedFunding), coverage: num(last.coverage)});
+        Object.assign(section.signal, {annualised: num(last.annualisedFunding), coverage: num(last.coverage),
+            at: iso(last.pointMs)});
     }
     // Book every fill again and value every snapshot again, both with the paper-account module, in ledger order.
     let account = pa.newAccount(point0.startingEquityBtc);
@@ -200,7 +207,8 @@ function futuresT28(issue, clean) {
         return {card, section};
     }
     section.checklist = String(issue.value.body || '').split('\n').map((l) => /^\s*- \[([ xX])\] (.+)$/.exec(l))
-        .filter(Boolean).map((m) => ({item: clean(m[2], 160), done: m[1] !== ' '}));
+        .filter(Boolean).map((m) => ({item: RESULT_TEXT.test(m[2]) ? '(withheld)' : clean(m[2], 160),
+            done: m[1] !== ' '}));
     const done = section.checklist.filter((c) => c.done).length;
     card.status = 'waiting';
     card.status_note = `${done} of ${section.checklist.length} checklist items done; the test runs after its freeze.`;

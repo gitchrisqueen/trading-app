@@ -50,7 +50,8 @@
       "annualised": 0.1752000000000004,
       "entry_threshold": 0.05,
       "exit_threshold": 0,
-      "coverage": 1
+      "coverage": 1,
+      "at": "2026-12-20T08:00:00Z"
     },
     "position": {
       "state": "short",

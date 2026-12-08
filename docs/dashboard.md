@@ -23,8 +23,9 @@ node scripts/dashboard/export.js \
   written except `--out`, through a temporary file in the same folder and a rename.
 - It makes no network call. The #418 body is fetched beforehand by whoever runs it.
 - `--now` fixes the clock, so the output is the same for the same inputs (the tests use it).
-- Exit code: 0 written; 1 refused (a leak, a schema problem or a failed write), and then nothing is written; 2 a usage
-  error. One line goes to standard error. It names no input path and quotes no input text.
+- Exit code: 0 written; 1 refused (a leak, a schema problem, a failed build or a failed write), and then nothing is
+  written and the previous file stays as it was; 2 a usage error (a missing flag, a bad `--now`, a denylist that is
+  missing, malformed or empty). One line goes to standard error. It names no input path and quotes no input text.
 
 ## What it shows
 
@@ -32,8 +33,8 @@ node scripts/dashboard/export.js \
   POINT0 line, as section 3.1 of `docs/go-no-go/forward-test-carry-testnet.md` fixes them. `days_run` is whole days
   since point 0 (up to the stop, if any). `days_decided` counts daily points with a `decision` record (point 0
   included, so it can be one more than `days_run`). `days_missed` counts points with a `read-failed` alert and no
-  decision, as OF1 counts them. The signal is the newest decision's annualised funding and coverage, beside the frozen
-  thresholds read from `src/strategies/carry.js`.
+  decision, as OF1 counts them. The signal is the newest decision's annualised 7-day funding and coverage, with that
+  decision's point (`signal.at`), beside the frozen thresholds read from `src/strategies/carry.js`.
 - **Paper equity.** Every `paperFill` is booked again with `applyFill` of `src/forward/paperaccount.js`, and every
   snapshot is valued again with `snapshotOf` at its own mark and funding. The series shown is that recomputed value.
   `ledger_check` says whether every snapshot agrees with what the runner logged. The public data are not read, so
@@ -42,7 +43,8 @@ node scripts/dashboard/export.js \
 - **Carry testnet account.** The newest `status` line, the fills, refusals and cancels (last 50), and `alerts_24h`:
   refusals plus STATUS lines whose outcome is not `filled`, `hold` or `skip`, in the last 24 hours. Unjudged.
 - **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body. It reads no T28 result, and
-  `results_published` is always false.
+  `results_published` is always false. A line that could carry a result (a percentage, an R multiple, a decimal
+  figure, or a word such as result, Sharpe, PnL, return, drawdown, profit, loss or verdict) shows as `(withheld)`.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
 
@@ -58,7 +60,8 @@ rule is shown as `(withheld)`; anything else that breaks it refuses the whole ex
 Exchange account user names, the host's own name and the internal system name cannot be told from ordinary words, so
 they are caught only through the denylist: one sha256 per line of the lowercased term (a `denylist.sha256` file, the
 same format as the public-readiness denylist guard), terms of 3 to 64 characters. The file is kept outside the
-repository and passed with `--denylist`; the export refuses to run without it.
+repository and passed with `--denylist`; the export refuses to run without it, and refuses a denylist with no term
+(exit 2).
 
 ## Sample data
 

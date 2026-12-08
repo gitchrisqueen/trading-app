@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const sim = require('../forward/carry-sim');
 const ledgerLib = require('../../../src/forward/ledger');
+const {sha256} = require('../../../src/dashboard/leak');
 
 const {DAY, MIN, POINT0_MS: P0} = sim;
 const POINT0 = {point0Ms: P0, point0: new Date(P0).toISOString(), attemptId: 'a1', commit: 'a'.repeat(40),
@@ -73,7 +74,8 @@ function writeInputs(dir, {days = 12} = {}) {
     fs.writeFileSync(files.watchStatus, JSON.stringify(watchStatus(nowMs)));
     fs.writeFileSync(files.testnetLog, orderLog(days).map((l) => JSON.stringify(l) + '\n').join(''));
     fs.writeFileSync(files.issue418, JSON.stringify({body: ISSUE_BODY}));
-    fs.writeFileSync(files.denylist, '# synthetic denylist\n');
+    // One made-up term: the exporter refuses a denylist with none.
+    fs.writeFileSync(files.denylist, `# synthetic denylist\n${sha256('opsbrain')}\n`);
     return files;
 }
 

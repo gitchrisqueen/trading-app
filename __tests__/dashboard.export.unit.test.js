@@ -69,7 +69,7 @@ describe('the dashboard exporter (#531)', () => {
         expect(cp.position).toEqual({state: 'short', usd: fills[fills.length - 1].positionAfter});
         const lastDecision = of('decision').pop();
         expect(cp.signal).toEqual({annualised: lastDecision.annualisedFunding, entry_threshold: 0.05,
-            exit_threshold: 0, coverage: lastDecision.coverage});
+            exit_threshold: 0, coverage: lastDecision.coverage, at: iso(lastDecision.pointMs)});
         expect(cp.watcher).toMatchObject({unit_active: true, inactive_reason: null, stopped: null, failing_checks: []});
         expect(cp.watcher).not.toHaveProperty('unit');
         expect(cp.watcher).not.toHaveProperty('journal_cursor');
@@ -116,7 +116,7 @@ describe('the dashboard exporter (#531)', () => {
         const files = {paperLedger: path.join(dir, 'none', 'ledger.jsonl'), watchStatus: path.join(dir, 'w.json'),
             testnetLog: path.join(dir, 'o.jsonl'), issue418: path.join(dir, 'i.json'), denylist: path.join(dir, 'd'),
             nowMs: P0 + 3 * DAY};
-        fs.writeFileSync(files.denylist, '');
+        fs.writeFileSync(files.denylist, `${sha256('opsbrain')}\n`);
         fs.mkdirSync(path.join(dir, 'out'));
         const out = path.join(dir, 'out', 'dashboard.json');
         expect(run(fx.argsFor(files, out), {log: () => {}})).toBe(0);
@@ -259,6 +259,35 @@ describe('the dashboard exporter (#531)', () => {
         expect(log[0]).toMatch(/^dashboard export: refused, nothing written: not public-safe: denied at /);
     });
 
+    test('a build that throws is one log line with no message or stack, exit 1, nothing written', () => {
+        jest.isolateModules(() => {
+            jest.doMock('../src/dashboard/build', () => ({buildDashboard: () => {
+                throw new Error('at /home/someone/secret-path');
+            }}));
+            const files = fx.writeInputs(tmp(), {days: 2});
+            const log = [];
+            const out = path.join(tmp(), 'd.json');
+            expect(require('../scripts/dashboard/export').run(fx.argsFor(files, out), {log: (l) => log.push(l)}))
+                .toBe(1);
+            expect(log).toEqual(['dashboard export: build failed, nothing written']);
+            expect(fs.existsSync(out)).toBe(false);
+        });
+    });
+
+    test('T28 checklist lines that carry a result figure or a result word are withheld', () => {
+        const body = ['- [x] T28 result: net +12.4%', '- [x] #425 T28g: write the results report',
+            '- [ ] Sharpe 1.3 on the holdout', '- [ ] holdout pnl', '- [ ] max drawdown',
+            '- [ ] 22,230 trades, -0.243R',
+            '- [ ] #441 futures holdout command with a committed record of the one read'].join('\n');
+        const doc = buildDashboard({nowMs: P0, paperLedger: {missing: true}, watchStatus: {missing: true},
+            testnetLog: {missing: true}, issue418: {value: {body}}});
+        expect(doc.futures_t28.checklist.map((c) => c.item)).toEqual(['(withheld)', '(withheld)', '(withheld)',
+            '(withheld)', '(withheld)', '(withheld)',
+            '#441 futures holdout command with a committed record of the one read']);
+        expect(doc.futures_t28.results_published).toBe(false);
+        expect(JSON.stringify(doc)).not.toMatch(/12\.4|1\.3|0\.243/);
+    });
+
     test('a schema problem refuses the export', () => {
         jest.isolateModules(() => {
             jest.doMock('../src/dashboard/build', () => ({buildDashboard: () => ({schema: 'x'})}));
@@ -285,7 +314,14 @@ describe('the dashboard exporter (#531)', () => {
         expect(log[3]).toBe('dashboard export: the denylist file does not exist');
         fs.writeFileSync(files.denylist, 'carry\n');
         expect(code(fx.argsFor(files, out))).toBe(2);
-        fs.writeFileSync(files.denylist, '');
+        // A denylist with no term would switch off the only guard for account and system names: refused.
+        for (const text of ['', '# comments only\n\n']) {
+            fs.writeFileSync(files.denylist, text);
+            expect(code(fx.argsFor(files, out))).toBe(2);
+            expect(log[log.length - 1]).toBe('dashboard export: the denylist has no terms');
+            expect(fs.existsSync(out)).toBe(false);
+        }
+        fs.writeFileSync(files.denylist, `${sha256('opsbrain')}\n`);
         const missingDir = path.join(tmp(), 'gone', 'd.json');
         expect(code(fx.argsFor(files, missingDir))).toBe(1);
         expect(log[log.length - 1]).toBe('dashboard export: write failed (ENOENT)');
