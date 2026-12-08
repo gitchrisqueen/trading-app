@@ -148,10 +148,31 @@ and its trade-date daily bars; the run keys them by `orderTime`, the close of th
 - Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
   5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
 
+## Daily points (issue #465)
+
+The futures scoring wants the daily USD returns at CME trade-date closes, annualised with sqrt(252)
+([the pre-registration](go-no-go/preregistration-futures.md), section 6). The 24-hour grid of the BTC path would put a
+zero return on every weekend and holiday, about 365 points a year against sqrt(252). Code:
+`src/backtest/futuresdaily.js`.
+
+- A futures run's daily points are its start, then the 16:00 CT close of each trade date that has a 1-minute bar in the
+  run's window. The data says which days had a session, so a holiday has no point and a short session still has one
+  (the account is marked at the last bar that closed at or before the close). The run's report (`metrics.json`, the
+  daily returns that feed the weekly series) uses the same points and sqrt(252).
+- A window edge that is not a trade-date close adds no point: the window's last return ends at its last close, named
+  `last_ms` on the segment, and `riskbar.joinSegments` accepts a last point before the window's end only when the
+  segment names it. The next window starts at its own edge. The stretch between a window's last close and its edge
+  (under one session) is in no return of that window, which is what section 6 means by "the equity reset at a window
+  edge makes no return".
+- A flat fold has no bars. Its zero returns sit on the weekdays that the calendar table of `cmecalendar.js` does not
+  list as a holiday. The table is rule-derived and unverified (#435, #456), and a flat fold in one cell and a trading fold in
+  another can disagree about a holiday; the combined account takes the union of the cells' dates.
+- `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
+  of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
+
 ## Not done here
 
-- The trade-date daily points the futures scoring joins on (#465), the random-entry baselines on a linear contract
-  (#466) and one equity check across the six cells (#467).
+- The random-entry baselines on a linear contract (#466) and one equity check across the six cells (#467).
 - A trade that spans a roll has the limits #469 lists for the dated run: the size of a stop placed before the roll is
   not redone, a stop moved after the roll can be named a trail, and price-R excursions mix two contracts' prices. The
   futures run shares that code; #469 covers both.
