@@ -1,0 +1,203 @@
+{
+  "schema": "trading-app-dashboard/1",
+  "sample": true,
+  "generated_at": "2026-12-20T08:35:00Z",
+  "next_update": "2026-12-20T20:35:00Z",
+  "tests": [
+    {
+      "id": "carry-paper",
+      "title": "Carry paper test",
+      "judged": true,
+      "status": "running",
+      "status_note": "The rule went short on day 8 and holds the position; nothing is judged until the end.",
+      "last_update": "2026-12-20T08:01:12Z",
+      "next_event": {
+        "at": "2026-12-21T08:00:00Z",
+        "what": "next daily decision"
+      }
+    },
+    {
+      "id": "carry-testnet",
+      "title": "Carry testnet account",
+      "judged": false,
+      "status": "running",
+      "status_note": "The order path placed and filled its orders; this account is a check, not a verdict.",
+      "last_update": "2026-12-20T08:01:40Z",
+      "next_event": {
+        "at": "2026-12-21T08:00:00Z",
+        "what": "next daily decision"
+      }
+    },
+    {
+      "id": "futures-t28",
+      "title": "Futures supply-and-demand test (T28)",
+      "judged": true,
+      "status": "waiting",
+      "status_note": "Waiting for its freeze; no result exists yet.",
+      "last_update": "2026-12-19T20:35:00Z",
+      "next_event": null
+    }
+  ],
+  "carry_paper": {
+    "point0": "2026-12-09T08:00:00Z",
+    "min_days": 56,
+    "earliest_end": "2027-02-03",
+    "cap": "2027-06-09",
+    "days_run": 12,
+    "days_decided": 11,
+    "days_missed": 1,
+    "signal": {
+      "annualised": 0.0712,
+      "entry_threshold": 0.05,
+      "exit_threshold": 0,
+      "coverage": 0.98
+    },
+    "position": {
+      "state": "short",
+      "usd": 46920
+    },
+    "equity": [
+      {
+        "t": "2026-12-09T08:00:00Z",
+        "btc": 1,
+        "usd": 47590
+      },
+      {
+        "t": "2026-12-10T08:00:00Z",
+        "btc": 1,
+        "usd": 47120
+      },
+      {
+        "t": "2026-12-11T08:00:00Z",
+        "btc": 1,
+        "usd": 46880
+      },
+      {
+        "t": "2026-12-12T08:00:00Z",
+        "btc": 1,
+        "usd": 47350
+      },
+      {
+        "t": "2026-12-13T08:00:00Z",
+        "btc": 1,
+        "usd": 48010
+      },
+      {
+        "t": "2026-12-14T08:00:00Z",
+        "btc": 1,
+        "usd": 48420
+      },
+      {
+        "t": "2026-12-15T08:00:00Z",
+        "btc": 1,
+        "usd": 48190
+      },
+      {
+        "t": "2026-12-16T08:00:00Z",
+        "btc": 0.99971,
+        "usd": 47746
+      },
+      {
+        "t": "2026-12-17T08:00:00Z",
+        "btc": 1.009492,
+        "usd": 47749
+      },
+      {
+        "t": "2026-12-18T08:00:00Z",
+        "btc": 0.995868,
+        "usd": 47752
+      },
+      {
+        "t": "2026-12-19T08:00:00Z",
+        "btc": 0.982609,
+        "usd": 47755
+      },
+      {
+        "t": "2026-12-20T08:00:00Z",
+        "btc": 0.990207,
+        "usd": 47758
+      }
+    ],
+    "totals": {
+      "fills": 1,
+      "funding_btc": 0.0003,
+      "fees_btc": 0.00035
+    },
+    "watcher": {
+      "unit_active": true,
+      "inactive_reason": null,
+      "last_heartbeat": "2026-12-20T08:15:04Z",
+      "stopped": null
+    },
+    "note": "Judged once at the end; no early stop for success."
+  },
+  "carry_testnet": {
+    "unjudged": true,
+    "note": "Tests the order path, not the strategy.",
+    "last_status": {
+      "at": "2026-12-20T08:01:40Z",
+      "mode": "orders",
+      "outcome": "hold",
+      "position_usd": -46900,
+      "target_usd": -46900,
+      "equity_btc": 4.0021
+    },
+    "orders": [
+      {
+        "at": "2026-12-16T08:01:31Z",
+        "side": "sell",
+        "amount_usd": 46900,
+        "state": "filled",
+        "reason": null
+      },
+      {
+        "at": "2026-12-13T08:01:29Z",
+        "side": "sell",
+        "amount_usd": 10,
+        "state": "refused",
+        "reason": "Synthetic example: the exchange refused the order."
+      },
+      {
+        "at": "2026-12-13T08:01:33Z",
+        "side": "buy",
+        "amount_usd": 10,
+        "state": "cancelled",
+        "reason": null
+      }
+    ],
+    "alerts_24h": 0
+  },
+  "futures_t28": {
+    "issue": 418,
+    "checklist": [
+      {
+        "item": "freeze prerequisites",
+        "done": false
+      },
+      {
+        "item": "freeze",
+        "done": false
+      },
+      {
+        "item": "research runs",
+        "done": false
+      },
+      {
+        "item": "the one holdout read",
+        "done": false
+      },
+      {
+        "item": "report",
+        "done": false
+      }
+    ],
+    "results_published": false
+  },
+  "past_results": [
+    {
+      "title": "Go/no-go verdict (5 Dec 2026)",
+      "summary": "The documented supply-and-demand strategy was not shown to be profitable: it made no out-of-sample trades. The funding-carry benchmark passed on backtest data. That is a reason to start forward tests, not to trade real money.",
+      "link": "https://github.com/gitchrisqueen/trading-app/blob/master/docs/reports/2026-12-05-go-no-go-verdict.md"
+    }
+  ]
+}

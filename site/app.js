@@ -1,0 +1,321 @@
+/*
+ * Copyright (c) 2026. Christopher Queen Consulting LLC (http://www.ChristopherQueenConsulting.com/)
+ */
+
+/*
+ * The test dashboard (issue #532, part of #530). It reads data/dashboard.json (schema trading-app-dashboard/1); when
+ * that file is missing it reads data/dashboard.sample.json and shows the SAMPLE banner. Every render function is pure:
+ * data in, an HTML string out, with every data string escaped. Plain browser script, no dependency, no build step.
+ */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module === 'object' && module.exports) {
+        module.exports = api;
+    } else {
+        root.Dashboard = api;
+        api.boot(root.document, root.fetch.bind(root));
+    }
+})(typeof self !== 'undefined' ? self : this, function () {
+    'use strict';
+
+    const SCHEMA = 'trading-app-dashboard/1';
+    const DAY_MS = 86400000;
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const LINK_PREFIXES = ['https://github.com/gitchrisqueen/', 'https://gitchrisqueen.github.io/'];
+
+    const STATUS = {
+        running: {cls: 'ok', icon: 'run', label: 'Running'},
+        waiting: {cls: 'wait', icon: 'wait', label: 'Waiting'},
+        stopped: {cls: 'bad', icon: 'stop', label: 'Stopped'},
+        ended: {cls: 'done', icon: 'end', label: 'Ended'},
+        unknown: {cls: 'warn', icon: 'unknown', label: 'Unknown'},
+    };
+
+    // The carry testnet account's daily outcome words, in plain words (docs/carry-shadow.md).
+    const OUTCOMES = {
+        trade: 'the rule called for a trade (no order is placed in this mode)',
+        hold: 'no order was due',
+        skip: 'the rule skipped the day, so no order was due',
+        filled: 'the order filled and the position matches the target',
+        'off target': 'orders went out, but the position is more than 10 USD from the target',
+        refused: 'the exchange refused the order; nothing was retried',
+        unconfirmed: 'the position could not be read after the order, so orders halted',
+        halted: 'orders are halted; the account still decides and logs',
+        missed: 'no try succeeded today',
+    };
+
+    const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[c]);
+    const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+    const pad = (n) => String(n).padStart(2, '0');
+
+    function parse(iso) {
+        const ms = typeof iso === 'string' ? Date.parse(iso) : NaN;
+        return Number.isNaN(ms) ? null : new Date(ms);
+    }
+    function fmtDate(iso) {
+        const d = parse(iso);
+        return d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : 'unknown';
+    }
+    function fmtTime(iso) {
+        const d = parse(iso);
+        return d ? `${fmtDate(iso)}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC` : 'unknown';
+    }
+    const fmtNum = (v, digits) => (isNum(v) ? v.toLocaleString('en-US', {
+        minimumFractionDigits: digits, maximumFractionDigits: digits,
+    }) : 'unknown');
+    const fmtPct = (v) => (isNum(v) ? `${fmtNum(v * 100, 1)}%` : 'unknown');
+    const fmtBtc = (v, digits) => (isNum(v) ? `${fmtNum(v, digits)} BTC` : 'unknown');
+    const fmtUsd = (v) => (isNum(v) ? `${fmtNum(v, 0)} USD` : 'unknown');
+
+    const icon = (name) => '<svg class="icon" aria-hidden="true" focusable="false">'
+        + `<use href="icons.svg#i-${name}"/></svg>`;
+    const term = (id, text) => `<a class="term" href="glossary.html#${id}">${esc(text)}</a>`;
+    const empty = (text) => `<p class="empty">${icon('unknown')}<span>${text}</span></p>`;
+    const row = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+
+    function pill(status) {
+        const s = STATUS[status] || STATUS.unknown;
+        return `<span class="pill pill-${s.cls}">${icon(s.icon)}${s.label}</span>`;
+    }
+
+    function safeLink(url) {
+        return typeof url === 'string' && LINK_PREFIXES.some((p) => url.startsWith(p)) ? url : null;
+    }
+
+    function renderFreshness(d) {
+        return `Updated ${esc(fmtTime(d.generated_at))}. Next update about ${esc(fmtTime(d.next_update))}.`;
+    }
+
+    function renderOverview(tests) {
+        if (!Array.isArray(tests) || tests.length === 0) {
+            return empty('No test has reported yet. Each test appears here after its first export.');
+        }
+        const items = tests.map((t) => {
+            const next = t.next_event && t.next_event.at
+                ? `${esc(t.next_event.what || 'next event')}, ${esc(fmtTime(t.next_event.at))}`
+                : 'none scheduled';
+            const kind = t.judged ? term('judged', 'Judged') : term('unjudged', 'Unjudged');
+            return `<li class="test"><div class="test-head"><h3>${esc(t.title || t.id || 'Unnamed test')}</h3>`
+                + `${pill(t.status)}</div><p class="test-note">${esc(t.status_note || 'No note.')}</p>`
+                + `<dl class="facts">${row('Kind', kind)}${row('Last update', esc(fmtTime(t.last_update)))}`
+                + `${row('Next', next)}</dl></li>`;
+        });
+        return `<ul class="tests">${items.join('')}</ul>`;
+    }
+
+    function timeline(p, now) {
+        const start = parse(p.point0);
+        const cap = parse(p.cap);
+        if (!start || !cap || cap <= start) return empty('The test dates are not known yet.');
+        const span = Math.round((cap - start) / DAY_MS);
+        const run = isNum(p.days_run) ? Math.min(Math.max(p.days_run, 0), span) : 0;
+        const min = isNum(p.min_days) ? p.min_days : null;
+        const head = now && now < start
+            ? `Starts ${esc(fmtTime(p.point0))}`
+            : `Day ${esc(run)} of at least ${esc(min === null ? 'unknown' : min)}`;
+        const minDay = min === null ? '' : `, day ${esc(min)}`;
+        const marker = min === null ? '' : `<line class="tl-min" x1="${min}" x2="${min}" y1="0" y2="12"/>`;
+        return `<p class="tl-head">${head}</p>`
+            + `<svg class="tl" viewBox="0 0 ${span} 12" preserveAspectRatio="none" aria-hidden="true"`
+            + ' focusable="false">'
+            + `<rect class="tl-track" x="0" y="3" width="${span}" height="6"/>`
+            + `<rect class="tl-fill" x="0" y="3" width="${run}" height="6"/>${marker}</svg>`
+            + `<dl class="tl-legend">${row(term('point-0', 'Point 0'), esc(fmtDate(p.point0)))}`
+            + `${row(term('test-length', 'Earliest end'), esc(fmtDate(p.earliest_end)) + minDay)}`
+            + `${row('Cap', `${esc(fmtDate(p.cap))}, day ${esc(Math.round(span))}`)}</dl>`;
+    }
+
+    function signalText(s) {
+        if (!s || !isNum(s.annualised)) return 'The signal is not known yet.';
+        if (isNum(s.coverage) && s.coverage < 0.9) {
+            return `Only ${esc(fmtPct(s.coverage))} of the last 7 days' funding hours were known, under the 90% the `
+                + 'rule needs, so it skipped the day and kept its position.';
+        }
+        const vs = (line) => (s.annualised > line ? 'above' : 'at or below');
+        return `${esc(fmtPct(s.annualised))} a year: ${vs(s.entry_threshold)} the ${esc(fmtPct(s.entry_threshold))} `
+            + `entry line and ${vs(s.exit_threshold)} the ${esc(fmtPct(s.exit_threshold))} exit line.`;
+    }
+
+    function positionText(pos) {
+        if (!pos || !pos.state) return 'unknown';
+        return pos.state === 'short' ? `${term('short', 'Short')} ${esc(fmtUsd(pos.usd))}` : term('flat', 'Flat');
+    }
+
+    function chart(points, key, unit, digits) {
+        const pts = (Array.isArray(points) ? points : []).filter((q) => parse(q.t) && isNum(q[key]));
+        if (pts.length === 0) {
+            return empty(`No ${unit} equity point yet. The first one is logged at the first daily decision.`);
+        }
+        const W = 360; const H = 210; const L = 64; const R = 12; const T = 30; const B = 40;
+        const vals = pts.map((q) => q[key]);
+        let lo = Math.min(...vals); let hi = Math.max(...vals);
+        if (lo === hi) { const padBy = Math.abs(lo) * 0.01 || 1; lo -= padBy; hi += padBy; }
+        const t0 = parse(pts[0].t).getTime(); const t1 = parse(pts[pts.length - 1].t).getTime();
+        const x = (q) => L + (t1 === t0 ? (W - L - R) / 2 : ((parse(q.t) - t0) / (t1 - t0)) * (W - L - R));
+        const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+        const line = pts.map((q, i) => `${i ? 'L' : 'M'}${x(q).toFixed(1)},${y(q[key]).toFixed(1)}`).join(' ');
+        const id = `chart-${key}`;
+        const from = fmtDate(pts[0].t); const to = fmtDate(pts[pts.length - 1].t);
+        const n = (v) => fmtNum(v, digits);
+        const desc = `${pts.length} daily points from ${from} to ${to}. First ${n(vals[0])}, `
+            + `last ${n(vals[vals.length - 1])}, low ${n(Math.min(...vals))}, high ${n(Math.max(...vals))} ${unit}.`;
+        const text = (cls, tx, ty, anchor, body) => `<text class="${cls}" x="${tx}" y="${ty}" text-anchor="${anchor}">`
+            + `${esc(body)}</text>`;
+        const ytick = (v) => text('ax', L - 6, y(v) + 4, 'end', n(v))
+            + `<line class="gridline" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
+        const rows = pts.map((q) => `<tr><td>${esc(fmtDate(q.t))}</td><td>${esc(n(q[key]))}</td></tr>`);
+        return `<figure class="chart"><figcaption>Paper equity in ${unit}</figcaption>`
+            + `<svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="${id}-t ${id}-d">`
+            + `<title id="${id}-t">Paper equity in ${unit}, by day</title><desc id="${id}-d">${esc(desc)}</desc>`
+            + `${ytick(hi)}${ytick(lo)}<line class="axis" x1="${L}" x2="${L}" y1="${T}" y2="${H - B}"/>`
+            + `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>`
+            + `<path class="series" d="${line}"/>`
+            + text('ax', L, H - B + 18, 'start', from) + text('ax', W - R, H - B + 18, 'end', to)
+            + text('ax ax-title', (L + W - R) / 2, H - 4, 'middle', 'Date (UTC)')
+            + text('ax ax-title', L - 6, 14, 'end', unit) + '</svg>'
+            + `<details><summary>Show the numbers</summary><table><thead><tr><th scope="col">Day (UTC)</th>`
+            + `<th scope="col">Equity (${unit})</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`
+            + '</figure>';
+    }
+
+    function watcherText(w) {
+        if (!w) return empty('No report from the watcher yet.');
+        if (w.stopped) return `<p>${pill('stopped')} The test stopped: ${esc(w.stopped)}</p>`;
+        if (w.unit_active === false) {
+            return `<p>${pill('unknown')} The runner is not active: ${esc(w.inactive_reason || 'no reason given')}. `
+                + `Last heartbeat ${esc(fmtTime(w.last_heartbeat))}.</p>`;
+        }
+        return `<p>${pill('running')} The runner is active. Last heartbeat ${esc(fmtTime(w.last_heartbeat))}.</p>`;
+    }
+
+    function renderPaper(p, now) {
+        if (!p) return empty('No data from the carry paper test yet. It appears after the first export.');
+        const s = p.signal || {};
+        const t = p.totals || {};
+        return `<div class="block block-lead"><h3>Timeline</h3>${timeline(p, now)}</div>`
+            + `<div class="block"><h3>Today's ${term('funding-signal', 'funding signal')}</h3>`
+            + `<p class="big">${signalText(s)}</p>`
+            + `<dl class="facts">${row('Position', positionText(p.position))}`
+            + `${row(term('coverage', 'Coverage'), esc(fmtPct(s.coverage)))}</dl></div>`
+            + `<div class="block"><h3>${term('watcher', 'Watcher')}</h3>${watcherText(p.watcher)}</div>`
+            + `<div class="block block-wide"><h3>${term('equity', 'Paper equity')}</h3><div class="charts">`
+            + `${chart(p.equity, 'btc', 'BTC', 4)}${chart(p.equity, 'usd', 'USD', 0)}</div>`
+            + `<dl class="facts facts-row">${row(term('fill', 'Fills'), esc(fmtNum(t.fills, 0)))}`
+            + `${row(term('funding', 'Funding earned'), esc(fmtBtc(t.funding_btc, 5)))}`
+            + `${row(term('fee', 'Fees paid'), esc(fmtBtc(t.fees_btc, 5)))}`
+            + `${row(term('decided-days', 'Days decided'), esc(fmtNum(p.days_decided, 0)))}`
+            + `${row(term('decided-days', 'Days missed'), esc(fmtNum(p.days_missed, 0)))}</dl></div>`
+            + `<p class="fixed-note">${esc(p.note || 'Judged once at the end; no early stop for success.')}</p>`;
+    }
+
+    // A signed USD position, negative when short (the exchange's sign).
+    function signedPosition(usd) {
+        if (!isNum(usd)) return 'unknown';
+        if (usd === 0) return term('flat', 'Flat');
+        return `${usd < 0 ? term('short', 'Short') : 'Long'} ${esc(fmtUsd(Math.abs(usd)))}`;
+    }
+
+    function ordersTable(orders) {
+        if (orders.length === 0) return empty('No order yet. Orders appear here when the rule changes the position.');
+        const td = (label, v, cls) => `<td data-label="${label}"${cls ? ` class="${cls}"` : ''}>${esc(v)}</td>`;
+        const body = orders.slice(0, 10).map((o) => `<tr>${td('Time (UTC)', fmtTime(o.at))}`
+            + `${td('Side', o.side || 'unknown')}${td('Amount', fmtUsd(o.amount_usd), 'num')}`
+            + `${td('Result', o.state || 'unknown')}${td('Reason', o.reason || 'none given')}</tr>`);
+        return `<table class="stack"><thead><tr><th scope="col">Time (UTC)</th><th scope="col">Side</th>`
+            + `<th scope="col" class="num">Amount</th><th scope="col">${term('order-states', 'Result')}</th>`
+            + `<th scope="col">Reason</th></tr></thead><tbody>${body.join('')}</tbody></table>`;
+    }
+
+    function renderTestnet(c) {
+        if (!c) return empty('No data from the carry testnet account yet. It appears after the first export.');
+        const s = c.last_status;
+        const status = s
+            ? `<p class="big">${esc(fmtTime(s.at))}: ${esc(s.outcome || 'unknown')}, `
+                + `${esc(OUTCOMES[s.outcome] || 'see the order log')}.</p>`
+                + `<dl class="facts">${row('Position', signedPosition(s.position_usd))}`
+                + `${row('Target', signedPosition(s.target_usd))}`
+                + `${row(term('equity', 'Testnet equity'), esc(fmtBtc(s.equity_btc, 4)))}`
+                + `${row(term('alert', 'Alerts, last 24 hours'), esc(fmtNum(c.alerts_24h, 0)))}</dl>`
+            : empty('No daily status yet. The first one is logged at the first 08:00 UTC decision.');
+        const orders = Array.isArray(c.orders) ? c.orders.slice().sort((a, b) => (b.at > a.at ? 1 : -1)) : [];
+        const note = esc(c.note || 'Tests the order path, not the strategy.');
+        return `<p class="flag">${icon('alert')}<span>${term('unjudged', 'Unjudged')}: ${note}</span></p>`
+            + `<div class="block block-wide"><h3>Daily status</h3>${status}</div>`
+            + `<div class="block block-wide"><h3>Orders</h3>${ordersTable(orders)}</div>`;
+    }
+
+    function renderFutures(f) {
+        if (!f) return empty('No data on the futures test yet. It appears after the first export.');
+        const list = Array.isArray(f.checklist) ? f.checklist : [];
+        const done = list.filter((i) => i.done).length;
+        const item = (i) => `<li class="${i.done ? 'is-done' : ''}">${icon(i.done ? 'done' : 'todo')}`
+            + `<span>${esc(i.item)}</span><span class="visually-hidden">${i.done ? ', done' : ', not done'}</span>`
+            + '</li>';
+        const steps = list.length === 0
+            ? empty('The checklist could not be read from the tracking issue.')
+            : `<p class="big">${done} of ${list.length} steps done.</p>`
+                + `<ol class="steps">${list.map(item).join('')}</ol>`;
+        const url = `https://github.com/gitchrisqueen/trading-app/issues/${f.issue}`;
+        const issue = isNum(f.issue) ? ` Tracked in <a href="${url}">issue #${f.issue}</a>.` : '';
+        const results = f.results_published
+            ? 'The results are published: see past results below.'
+            : 'No result numbers are shown here until the results PR merges.';
+        return `${steps}<p class="fixed-note">${results}${issue}</p>`;
+    }
+
+    function renderPast(list) {
+        if (!Array.isArray(list) || list.length === 0) return empty('No past result yet.');
+        return `<ul class="results">${list.map((r) => {
+            const url = safeLink(r.link);
+            const title = url ? `<a href="${esc(url)}">${esc(r.title)}</a>` : esc(r.title);
+            return `<li><h3>${title}</h3><p>${esc(r.summary || '')}</p></li>`;
+        }).join('')}</ul>`;
+    }
+
+    // Data in, HTML strings out, keyed by the element id they fill.
+    function render(d) {
+        if (!d || d.schema !== SCHEMA) {
+            const got = d && d.schema ? `"${esc(d.schema)}"` : 'no schema';
+            return {error: `This page reads ${SCHEMA} data, but the file says ${got}. Nothing is shown.`};
+        }
+        const now = parse(d.generated_at);
+        return {
+            freshness: renderFreshness(d),
+            'overview-body': renderOverview(d.tests),
+            'paper-body': renderPaper(d.carry_paper, now),
+            'testnet-body': renderTestnet(d.carry_testnet),
+            'futures-body': renderFutures(d.futures_t28),
+            'past-body': renderPast(d.past_results),
+        };
+    }
+
+    // Live data first; the committed sample only when the live file is missing or unreadable.
+    async function load(fetchFn) {
+        for (const [url, sample] of [['data/dashboard.json', false], ['data/dashboard.sample.json', true]]) {
+            try {
+                const res = await fetchFn(url, {cache: 'no-store'});
+                if (res.ok) return {data: await res.json(), sample};
+            } catch (e) { /* try the next file */ }
+        }
+        return {data: null, sample: false};
+    }
+
+    async function boot(doc, fetchFn) {
+        const {data, sample} = await load(fetchFn);
+        const out = data ? render(data) : {error: 'The data file could not be loaded. Try again later.'};
+        if (sample || (data && data.sample === true)) doc.getElementById('sample-banner').hidden = false;
+        if (out.error) {
+            const el = doc.getElementById('load-error');
+            el.textContent = out.error;
+            el.hidden = false;
+            return out;
+        }
+        Object.keys(out).forEach((id) => { doc.getElementById(id).innerHTML = out[id]; });
+        return out;
+    }
+
+    return {SCHEMA, render, load, boot, esc, fmtTime, fmtDate, fmtPct, safeLink, signalText, chart, renderOverview,
+        renderPaper, renderTestnet, renderFutures, renderPast};
+});
