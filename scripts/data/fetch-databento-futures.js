@@ -425,7 +425,8 @@ const symbologyNameOf = (r) => r.name.replace(/\.csv$/, '.symbology.json');
 /**
  * The parsed symbology file of every ohlcv-1m request (issue #484), or null when none was downloaded (the conversion
  * then runs without the cross-check and the manifest says so). Some files but not all is refused: a half-checked
- * dataset must not look checked. Returns { byKey, hashes } with the sha256 of each file, computed from its bytes.
+ * dataset must not look checked. Returns { byKey, hashes, statuses }: the sha256 of each file (from its bytes), and
+ * each file's status, partial count and not_found count.
  */
 function loadSymbologyFiles(requests, rawDir, log) {
   const wanted = requests.filter((r) => r.schema === 'ohlcv-1m');
@@ -439,13 +440,16 @@ function loadSymbologyFiles(requests, rawDir, log) {
   }
   const byKey = new Map();
   const hashes = {};
+  const statuses = {};
   for (const r of present) {
     const parsed = parseSymbology(fs.readFileSync(file(r), 'utf8'), `${r.root}/${symbologyNameOf(r)}`);
     byKey.set(keyOfRequest(r), parsed);
-    hashes[`${r.root}/${symbologyNameOf(r)}`] = parsed.sha256;
+    const name = `${r.root}/${symbologyNameOf(r)}`;
+    hashes[name] = parsed.sha256;
+    statuses[name] = { status: parsed.status, partial: parsed.partialCount, not_found: parsed.notFoundCount };
   }
   log(`cross-checking ohlcv-1m bars against ${present.length} symbology files`);
-  return { byKey, hashes };
+  return { byKey, hashes, statuses };
 }
 
 /** Converts the raw files in `rawDir` into the dataset in `settings.out`. `fetchInfo` goes into the manifest. */
@@ -461,6 +465,7 @@ function convertRaw(settings, requests, rawDir, fetchInfo, log = () => {}) {
   const symbology = loadSymbologyFiles(requests, rawDir, log);
   if (symbology !== null) {
     bars.symbologyFiles = symbology.hashes;
+    bars.symbologyStatuses = symbology.statuses;
     bars.crossChecked = 0;
   }
   for (const root of settings.roots) {
