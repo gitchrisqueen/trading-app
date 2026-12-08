@@ -111,7 +111,7 @@ throws `SHA_MISMATCH` on a change. To check the top-level manifest, hash each li
 ## Past the boundary
 
 Fetching data at or after 2025-12-01 00:00 UTC is allowed; the files are stored and never read by the research code. A
-separate read guard that refuses those bars without the futures approval id is the next change under #423.
+read guard refuses those bars without the futures approval id: see [futures-read-guard.md](futures-read-guard.md).
 
 ## Data stays out of the repo
 

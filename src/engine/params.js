@@ -331,7 +331,7 @@ function assertFreshnessRules(params, isBacktest) {
 /** Scoring rules (`scoringRules`, task T21). 'legacy' is the pre-T21 scoring, kept for backtests only. */
 const SCORING_RULES = Object.freeze(['spec', 'legacy']);
 /** How the minimum score decides the entry (`scoreMode`, task T21). */
-const SCORE_MODES = Object.freeze(['threshold', 'seiden']);
+const SCORE_MODES = Object.freeze(['threshold', 'seiden', 'ota']);
 
 /**
  * Throws unless the scoring setting may run here: a known `scoringRules` and `scoreMode`, a minimum score of 0 to 10,
