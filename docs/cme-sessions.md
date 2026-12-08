@@ -72,7 +72,7 @@ Run the tests with `npx jest __tests__/backtest.cme.unit.test.js`.
 - `checkFacts` and `assertFacts` compare a definition with the specification values: ES tick 0.25 (USD 12.50, point
   value 50), NQ tick 0.25 (USD 5.00, point value 20), GC tick 0.10 (USD 10.00, point value 100). These are
   `verified: true` for tick size, tick value and point value: issue #435 found every research-window definition row
-  (ES 28, NQ 28, GC 84) equal to them. The roll anchors stay unverified (`rollAnchorVerified: false`). The CME
+  (ES 28, NQ 28, GC 84) equal to them. Issue #499 checked the roll anchors: `rollAnchorVerified` is true for ES and NQ and stays false for GC (first notice day, secondary source only; docs/research/cme-calendar-check.md). The CME
   specification pages (`SPEC_PAGES`) were not readable on 2026-12-08. A mismatch stops the run.
 - Fees (issue #436): `FEES` holds a per-side USD figure per root, read on 2026-12-08, including a clearing
   assumption. Sources, conditions and what is not included are in [cme-continuous.md](cme-continuous.md#fees).

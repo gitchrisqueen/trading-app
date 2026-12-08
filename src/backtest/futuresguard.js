@@ -157,11 +157,32 @@ function validEntry(entry, index) {
   );
 }
 
+/** The lines of a log text, without the final newline. An empty or missing text has none. */
+const logLines = (text) => (text === null || text === '' ? [] : text.replace(/\n$/, '').split('\n'));
+
 /**
  * Check the log text: each line well formed, `seq` counting from 1, and `prev` equal to the sha256 of the line
- * before it (all zeros for the first). Pure. Returns { ok, count, head, error }.
+ * before it (all zeros for the first). `options.expectedPrefix` is an earlier copy of the log (for example the one
+ * committed on the base branch): the log must then start with exactly its lines, which is the only way to see lines
+ * cut off the end or a deleted file (issue #459). Pure. Returns { ok, count, head, error }.
  */
-function checkFuturesLogText(text) {
+function checkFuturesLogText(text, options = {}) {
+  const chain = checkChain(text);
+  if (!chain.ok || options.expectedPrefix === undefined || options.expectedPrefix === null) return chain;
+  const lines = logLines(text);
+  const expected = logLines(options.expectedPrefix);
+  if (expected.length > lines.length) {
+    return { ...chain, ok: false, error: 'log has fewer lines than the reference copy' };
+  }
+  const differs = expected.findIndex((line, i) => line !== lines[i]);
+  if (differs >= 0) {
+    return { ...chain, ok: false, error: `line ${differs + 1} differs from the reference copy` };
+  }
+  return chain;
+}
+
+/** The hash chain alone (see checkFuturesLogText). */
+function checkChain(text) {
   const result = (ok, count, head, error) => ({ ok, count, head, error: error || null });
   if (text === null || text === '') return result(true, 0, GENESIS_PREV, null);
   if (!text.endsWith('\n')) return result(false, 0, GENESIS_PREV, 'last line is not newline-terminated');
@@ -192,9 +213,12 @@ function readLog(logPath) {
 
 const logPathFor = (evalDir) => path.join(evalDir || DEFAULT_EVAL_DIR, LOG_FILE);
 
-/** Reads and checks the futures access log in `options.evalDir` (default: the repo's eval folder). */
+/**
+ * Reads and checks the futures access log in `options.evalDir` (default: the repo's eval folder). With
+ * `options.expectedPrefix` the log must also extend that copy (see checkFuturesLogText).
+ */
 function checkFuturesLog(options = {}) {
-  return checkFuturesLogText(readLog(logPathFor(options.evalDir)));
+  return checkFuturesLogText(readLog(logPathFor(options.evalDir)), { expectedPrefix: options.expectedPrefix });
 }
 
 /** Holds `<log>.lock` (O_EXCL) around `work()`. A held lock is never removed here: remove it by hand. */
