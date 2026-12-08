@@ -42,6 +42,7 @@ const {jsonArrayElements, JsonArrayHasher} = require('./jsonarray');
 const {loadFundingSeries, HOUR_MS} = require('./fundinghistory');
 const {computeRiskMetrics, equityPoints, seriesMetrics, lastClosedBar} = require('./riskmetrics');
 const {DEFAULT_PARAMS} = require('../engine/params');
+const {positionSize, normalizeSizingSpec} = require('../engine/sizing');
 
 const {seededRandom, drawdownR, drawdownPct, expectancyR, profitFactorOf, quantile, stdev, wilson} = metrics;
 
@@ -310,13 +311,19 @@ function strategyProfile(trades, options = {}) {
  * @param {string} [input.entryFill='market']                  'market' or 'maker_open' (see simulateTrade)
  * @param {Array<{index, shift, oldPrice, newPrice}>} [input.rolls]  a futures run's rolls, by the index of the first
  *        bar of the new contract (see `loadFuturesBars`); only a linear contract has any
+ * @param {{equityUsd: number, riskPct: number}} [input.sizing]  a futures run's account and risk share: a draw is sized
+ *        in whole contracts as the run sizes a trade and one that sizes to zero is skipped (see `contractsOf`).
+ *        Absent: no sizing, every draw stands (R does not depend on the size)
  */
-function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'market', rolls = []}) {
+function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'market', rolls = [], sizing = null}) {
     if (!ENTRY_FILLS.includes(entryFill)) {
         throw new BaselineError(`entryFill must be one of ${ENTRY_FILLS.join(', ')}`);
     }
     if (rolls.length > 0 && !settings.linear) {
         throw new BaselineError('Rolls belong to a futures run: an inverse contract has none');
+    }
+    if (sizing && !settings.linear) {
+        throw new BaselineError('Whole-contract sizing belongs to a futures run: an inverse contract has none');
     }
     const rollIndexes = new Set(rolls.map(r => r.index));
     const eligible = [];
@@ -332,7 +339,26 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
         settings: settings, eligible: Int32Array.from(eligible), entryFill: entryFill,
         capMs: maxHoldMinutes === null || maxHoldMinutes === undefined ? null : maxHoldMinutes * MINUTE_MS,
         rolls: rolls.slice().sort((a, b) => a.index - b.index),
+        sizing: sizing ? Object.freeze({equityUsd: sizing.equityUsd, riskPct: sizing.riskPct}) : null,
     };
+}
+
+/**
+ * The whole contracts the run would trade for a planned entry and stop: the engine's own `positionSize` (spec mode,
+ * USD account) with the run's per-contract fee as a share of the notional at the decision close, the stop slippage,
+ * the leverage cap and the risk share, on a fixed account (`ctx.sizing.equityUsd`, the run's deposit). It rounds down
+ * to whole contracts and gives 0 when that is below one, the draw the run would not take.
+ * The run sizes from its account as it stands at the entry; a fixed deposit is exact while the account is near its
+ * deposit and the size is far above one contract (USD 1,000,000 and ES: tens of contracts), and says so otherwise.
+ */
+function contractsOf(ctx, entry, stop, mark) {
+    const st = ctx.settings;
+    const spec = normalizeSizingSpec({inverse: false, tickSize: st.tickSize, contractSize: st.contractSize,
+        takerFee: st.feePerSideUsd / (st.contractSize * mark), slippageTicks: st.slippageTicks,
+        settlementCurrency: 'USD'});
+    const params = Object.assign({}, DEFAULT_PARAMS, {riskPct: ctx.sizing.riskPct});
+    const r = positionSize({spec, entry, stop, equity: ctx.sizing.equityUsd, equityUsd: ctx.sizing.equityUsd, params});
+    return Math.round(r.size / st.contractSize);
 }
 
 /**
@@ -367,10 +393,13 @@ function buildContext({bars, settings, maxHoldMinutes = null, entryFill = 'marke
  * the position closes at the old contract's price and reopens at the new one's, each moved `slippageTicks` against
  * the trader and charged the fee, and the stop and the target move by the roll's `shift` (the run's resting orders
  * keep their distance). The roll is handled before that bar's own stop and target checks, as the run does. The
- * linear scan is checked by hand-worked trades and rolls; unlike the inverse scan it is not proven equal to the
- * run's broker by a differential test.
+ * linear scan is checked by hand-worked trades and rolls and, like the inverse scan, by a differential test against
+ * the run's own broker (`FuturesBroker`, its roll booking and its resting-order shift) on random trades with rolls.
+ * With `ctx.sizing` a draw whose size is under one whole contract is not simulated: `{contracts: 0}` is returned.
  *
- * @returns {?Object}  null when the levels are not valid prices (a stop or target at or below zero)
+ * @returns {?Object}  null when the levels are not valid prices (a stop or target at or below zero); `{contracts: 0}`
+ *          when `ctx.sizing` is set and the draw sizes to zero contracts; else the trade (with `contracts` under
+ *          `ctx.sizing`)
  */
 function simulateTrade(ctx, d, long, stopFrac, targetR) {
     const {time, open, high, low, close, length, settings: st} = ctx;
@@ -385,6 +414,13 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
     const T0 = onTick(long ? entryTicks + targetTicks : entryTicks - targetTicks, tick);
     if (!(E > 0) || !(S0 > 0) || !(T0 > 0)) {
         return null;
+    }
+    let contracts;
+    if (ctx.sizing) {
+        contracts = contractsOf(ctx, E, S0, close[d]);
+        if (contracts < 1) {
+            return {contracts: 0};
+        }
     }
     let S = S0;                               // a roll moves the stop and the target (a futures run only)
     let T = T0;
@@ -472,6 +508,7 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
         entryMs: time[e], exitMs: openAtEnd ? time[exitBar] + MINUTE_MS : time[exitBar],
         plannedEntry: E, plannedStop: S0, plannedTarget: T0, entryPrice: inPrice, exitPrice: exitPrice,
         r: (gross - fees + funding) / risk, feesR: fees / risk, fundingR: funding / risk,
+        ...(ctx.sizing ? {contracts: contracts} : {}),
     };
 }
 
@@ -484,7 +521,9 @@ function simulateTrade(ctx, d, long, stopFrac, targetR) {
  * from its side's pool with replacement; the trades are shuffled, and each is given a decision bar drawn uniformly
  * from the eligible bars, redrawn while its entry bar lies inside a trade already placed or the trade would run into
  * the entry of one (one position at a time, as the strategy's trade log has by construction).
- * @returns {{trades: Array<Object>, draws: number}} trades in time order
+ * A draw that sizes to zero contracts (`ctx.sizing`) is skipped and redrawn, as the run skips a signal it cannot size
+ * (the stop and target are resampled again too, as the size follows the stop distance); `skipped` counts them.
+ * @returns {{trades: Array<Object>, draws: number, skipped: number}} trades in time order
  */
 function generateSeedTrades(ctx, profile, seed) {
     const random = seededRandom(seed);
@@ -509,12 +548,15 @@ function generateSeedTrades(ctx, profile, seed) {
     const ends = [];                           // their exit bars, in the same order
     const trades = [];
     let draws = 0;
-    specs.forEach((spec, index) => {
+    let skipped = 0;
+    specs.forEach((first, index) => {
+        let spec = first;
         for (let attempt = 0; ; attempt++) {
             if (attempt >= MAX_DRAWS_PER_TRADE) {
                 throw new BaselineError(`Could not place trade ${index + 1} of ${specs.length} without overlap ` +
                     `after ${MAX_DRAWS_PER_TRADE} draws: the trades take too much of the window to place ` +
-                    `${specs.length} non-overlapping random trades`);
+                    `${specs.length} non-overlapping random trades` +
+                    (skipped > 0 ? ` (${skipped} draws in this seed sized to zero contracts)` : ''));
             }
             draws++;
             const d = ctx.eligible[Math.floor(random() * ctx.eligible.length)];
@@ -527,6 +569,15 @@ function generateSeedTrades(ctx, profile, seed) {
             if (trade === null) {
                 continue;
             }
+            if (trade.contracts === 0) {
+                // Under one whole contract: the run would not take it. The size follows the stop distance far more than
+                // the time, so the stop and target are drawn again too, from the same side's pool
+                skipped++;
+                const pool = profile.pools[spec.long ? 'long' : 'short'];
+                const p = pool[Math.floor(random() * pool.length)];
+                spec = {long: spec.long, stopFrac: p.stopFrac, targetR: p.targetR};
+                continue;
+            }
             const at = upperBound(starts, e);
             if (at < starts.length && starts[at] <= trade.x) {
                 continue;                       // it would still be open when the next placed trade enters
@@ -537,7 +588,7 @@ function generateSeedTrades(ctx, profile, seed) {
             break;
         }
     });
-    return {trades: trades, draws: draws};
+    return {trades: trades, draws: draws, skipped: skipped};
 }
 
 /** Per-seed figures from its trades, using the metric functions of metrics.js. */
@@ -663,6 +714,8 @@ function figureBlock(strategyValue, rows, key, orientation) {
  *        strategy's trades; null: none
  * @param {string} [options.entryFill='market']
  * @param {Array<Object>} [options.rolls]  a futures run's rolls (`loadRunBars`)
+ * @param {{equityUsd: number, riskPct: number}} [options.sizing]  a futures run's deposit and risk share (see
+ *        `buildContext`): draws that size to zero contracts are skipped and counted in the diagnostics
  * @returns {Object}
  */
 function runRandomEntry(input, options = {}) {
@@ -676,14 +729,16 @@ function runRandomEntry(input, options = {}) {
         throw new BaselineError('The strategy has no trades with an R multiple: there is nothing to match');
     }
     const ctx = buildContext({bars: input.bars, settings: input.settings, maxHoldMinutes: profile.maxHoldMinutes,
-        entryFill: options.entryFill, rolls: options.rolls});
+        entryFill: options.entryFill, rolls: options.rolls, sizing: options.sizing});
     const seeds = deriveSeeds(masterSeed, count);
     const rows = [];
     let draws = 0;
+    let skipped = 0;
     let weekly = null;
     for (const seed of seeds) {
         const made = generateSeedTrades(ctx, profile, seed);
         draws += made.draws;
+        skipped += made.skipped;
         rows.push(seedFigures(made.trades, seed, input.bars.length));
         if (options.window) {
             // The seed's net R by exit week, bucketed exactly as the trial ledger buckets the strategy's (a trade
@@ -726,6 +781,17 @@ function runRandomEntry(input, options = {}) {
         },
         warnings: profile.warnings,
     };
+    if (ctx.sizing) {
+        // Whole contracts: the draws the run would not have taken, so the reader can see how often the rounding bit
+        out.diagnostics.zero_contract_draws = skipped;
+        out.diagnostics.zero_contract_draws_share = draws > 0 ? skipped / draws : 0;
+        if (skipped > 0) {
+            out.warnings = out.warnings.concat(`${skipped} of ${draws} random draws (` +
+                `${(100 * skipped / draws).toFixed(1)}%) sized to zero whole contracts on a fixed account of ` +
+                `USD ${ctx.sizing.equityUsd} at ${ctx.sizing.riskPct * 100}% risk, and were skipped and redrawn as ` +
+                'the run skips a trade it cannot size.');
+        }
+    }
     if (weekly !== null) {
         // The random-entry benchmark for the SPA test (docs/eval-stats.md): mean net R per week over the seeds
         out.weekly_mean_r = {week_start: weekly.week_start,
@@ -996,8 +1062,13 @@ function runWarnings({exitMix, trades, config, fundingModelled, strategyExposure
         warnings.push('A futures run: the random trades are priced in USD per contract on the held contract\'s raw ' +
             'prices, with the run\'s fee per contract per side and slippage in ticks. A random trade that crosses ' +
             `a roll (${rolls} in the window) pays the two roll fills like the run, and a decision on the last bar ` +
-            'before a roll is not drawn. R does not depend on the number of contracts; the run rounds its size ' +
-            'down to whole contracts, which the baseline does not.');
+            'before a roll is not drawn. R does not depend on the number of contracts; the baseline rounds each ' +
+            'draw\'s size down to whole contracts as the run does, on the run\'s deposit, and skips a draw that ' +
+            'sizes to zero (counted in diagnostics.zero_contract_draws).');
+        if (config.riskSizing !== undefined) {
+            warnings.push('The run sized with riskSizing (a changing risk share); the baseline sizes every draw at ' +
+                'the fixed risk share, so its zero-contract skips are only approximate.');
+        }
     } else if (!fundingModelled) {
         warnings.push('Funding was not modelled in the run, so it is not in the baselines either: a perpetual long ' +
             'is flattered the same way as the strategy\'s longs.');
@@ -1110,11 +1181,14 @@ function computeBaselines(runDir, options = {}) {
         exitMix[t.exit_reason] = (exitMix[t.exit_reason] || 0) + 1;
     }
     const input = {bars, settings, trades: log.trades, strategy};
-    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window, rolls});
-    const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open',
-        rolls});
-    delete bound.seeds;
     const riskFraction = options.riskFraction !== undefined ? options.riskFraction : DEFAULT_PARAMS.riskPct;
+    // A futures run trades whole contracts: the random draws are sized on the run's deposit, and one under a contract
+    // is skipped as the run skips it (a BTC run has no sizing here: R does not depend on the size)
+    const sizing = settings.linear ? {equityUsd: config.startingEquity, riskPct: riskFraction} : undefined;
+    const random = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, window, rolls, sizing});
+    const bound = runRandomEntry(input, {seeds: options.seeds, masterSeed: options.seed, entryFill: 'maker_open',
+        rolls, sizing});
+    delete bound.seeds;
     // The buy-and-hold rows are those of a coin-margined perpetual. A futures run has none: it says so
     const hold = settings.linear ? null : buyAndHold({bars, settings, equity: config.startingEquityBTC});
     const beside = settings.linear ? null : strategyBeside({trades: log.trades, riskFraction, bars,
@@ -1442,7 +1516,10 @@ function randomSection(title, r, strategyExposure) {
         `${pct(r.diagnostics.mean_exposure)} on average. Exposure is reported, not matched.`, '',
         `Random runs: mean fees ` +
         `${fmt(r.diagnostics.mean_fees_r_per_trade, 3)} R per trade, exits ` +
-        `${Object.entries(r.diagnostics.exit_mix).map(([k, v]) => `${k} ${pct(v)}`).join(', ')}.`, ''];
+        `${Object.entries(r.diagnostics.exit_mix).map(([k, v]) => `${k} ${pct(v)}`).join(', ')}.`, '']
+        .concat(r.diagnostics.zero_contract_draws === undefined ? [] : [`Draws skipped for sizing to zero whole ` +
+            `contracts: ${r.diagnostics.zero_contract_draws} (${pct(r.diagnostics.zero_contract_draws_share)} of ` +
+            'the draws).', '']);
 }
 
 /** One row of a risk-based table: the figures of `seriesMetrics` for one account. */

@@ -150,11 +150,22 @@ A run with `cmeFutures` ([futures-run.md](futures-run.md)) gets the same random 
   section 5; a doubled-cost run states its own.
 - **A trade.** Gross P&L is points times `contractSize`; fees are `feePerSideUsd` on every fill; the planned risk is
   the distance from the planned entry to the stop times `contractSize`. R is as before, so it does not depend on the
-  number of contracts. The run rounds its size down to whole contracts; the baseline does not (a warning says so).
+  number of contracts.
+- **Whole contracts.** The run rounds its size down to whole contracts. So does the baseline: each draw is sized by the
+  engine's own `positionSize` (spec mode) on the run's deposit (`startingEquity`, USD 1,000,000 in the pre-registration)
+  at the engine's risk share (`--risk-fraction`, default 1%), with the run's fee as a share of the notional, the stop
+  slippage and the 3x leverage cap. A draw that sizes to zero contracts is skipped, as the run skips a trade it cannot
+  size, and redrawn (its stop and target too, since the size follows the stop distance). The count is
+  `diagnostics.zero_contract_draws` and its share of all draws `zero_contract_draws_share`, with a warning when it is
+  not zero. The size uses the deposit, not the account as it stands at each entry, so it is exact only while the account
+  is near the deposit and a trade is far above one contract (tens of contracts on USD 1,000,000). A run that sizes with
+  `riskSizing` is approximated with the fixed risk share, and a warning says so.
 - **Rolls.** A random trade open across a roll follows the run's roll rule (`rollFills`, futures-run.md): two fills,
   closing the old contract and opening the new one at the roll's two prices, each moved `slippageTicks` against the
   trader and charged the fee. Its stop and target move by the roll's difference, as the run's resting orders do. This is
-  checked by hand-worked rolls, not against the run's broker. A decision on the last bar before a
+  checked by hand-worked rolls and by a differential test: 300 random trades on synthetic bars, with rolls inside them,
+  through the scan and through the run's own broker (`FuturesBroker`, its `bookRoll` and `shiftResting`), comparing the
+  exit reason and bar, both fill prices, R and the fees in R. A decision on the last bar before a
   roll is not drawn, because its entry would fill on another contract.
 - **Slippage on a resting target.** A target that fills at its price pays none, as the pre-registration says. The one
   exception is the broker's rule for any run: when the bar right after entry opens through the target and the entry bar
