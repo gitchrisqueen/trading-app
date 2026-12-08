@@ -81,9 +81,8 @@ applicable" case here: the test always has four parameter sets.
   against the pre-registration. The run path that writes the walk-forwards is #458.
 - The daily points of a cell come from its test runs as `riskbar-read.js` reads them. The pre-registration wants CME
   trade-date closes; until the futures run path writes its daily series that way, the series are whatever the folders hold.
-- A7's random entry reads each test window's bars through `baselines.costSettings`, which supports inverse contracts only
-  (the linear broker task V01b), so on futures folders it stops with that message until the broker supports them: exit
-  code 2 is the expected result on real futures folders today (#466).
+- A7's random entry on a futures run uses the run's own USD settings: its fee per contract, its slippage in ticks and
+  the roll fills of the held contract ([backtest-baselines.md](backtest-baselines.md), "A CME futures run", #466).
 - A8 is defined per instrument, so it is computed for each instrument and for the pooled result, not for a single cell.
 - B2 adds the cells' columns by parameter-set number (c01 to c04) and checks only that every cell ran the same number of
   sets and the same training windows. The six configs list the grid in the same order (a unit test checks it).
