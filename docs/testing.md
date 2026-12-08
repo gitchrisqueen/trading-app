@@ -228,7 +228,8 @@ entries, plan 2 exits with the technical trail, the zone-target plan, the backte
 with reduce-only stop and target legs, a stop edit, the cancel of an unfilled entry and a market close. Each scenario
 must place orders and reach fills. Four mutants of the adapter (a dropped edit, a limit price one tick off, a dropped
 cancel, a size one contract short) must each make the comparison fail. They run on the legacy exit rules scenario:
-since #179 it is the one that reaches both a stop edit and an entry cancel on the default seed.
+since #179 it is the one that reaches both a stop edit and an entry cancel. Since #197 the default seed no longer
+reaches a stop edit there, so that scenario takes the first seed of its candidate list (seed 1 first) that reaches both.
 
 **What it does not cover.**
 

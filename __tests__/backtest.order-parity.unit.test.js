@@ -38,8 +38,15 @@ const SCENARIOS = Object.freeze([
         wants: (actions) => actions.some((a) => a.action === 'place' && a.type === 'stop_market')},
     {name: 'zone-target exit plan with the technical trail', replay: {},
         params: {exitPlan: 'zone_target', trailMode: 'technical'}},
+    // The base of the mutants below, so it must reach a stop edit and an entry cancel. Since #197 (a stop through the
+    // market on its entry bar fills at the market, not at the stop) the default seed 4 reaches no stop edit: its long
+    // limit entry that filled at 1150.5, below its 1156.5 stop, now stops out at 1148.5 instead of a 1155.5 profit,
+    // and later trades differ. Seed 1 was the first candidate to reach both with that change.
     {name: 'legacy exit rules (backtest-only rule set)', replay: {},
-        params: {exitRules: 'legacy', freshnessRules: 'legacy'}},
+        params: {exitRules: 'legacy', freshnessRules: 'legacy'},
+        seeds: [1, ...Array.from({length: 40}, (_, i) => i + 1)],
+        wants: (actions) => actions.some((a) => a.action === 'edit') &&
+            actions.some((a) => a.action === 'cancel' && a.label.endsWith('|entry'))},
     // Market entries are rare on the synthetic bars, and a rule change moves which seed trades. `seeds` lists
     // candidates, the first that makes `wants` true is used, so a rule change does not need an edit here while
     // some candidate still trades. Seed 15 was the first to place a market order on master f4dbc78.
@@ -201,8 +208,9 @@ describe('order parity, the comparison catches a difference', () => {
     let base;
 
     // The base must reach a stop edit and an entry cancel. Since #179 (no stop-market entry from inside the zone) the
-    // spec-rule scenarios on this seed reach no stop edit, so the base is the legacy exit rules scenario, which does.
-    // The mutants change the adapter, not the rules, so the rule set of the base does not matter.
+    // spec-rule scenarios on this seed reach no stop edit, so the base is the legacy exit rules scenario, whose seed
+    // list picks a seed that does (its `wants`). The mutants change the adapter, not the rules, so the rule set of
+    // the base does not matter.
     beforeAll(async () => {
         base = await runBoth(SCENARIOS[3]);
     }, 240000);
