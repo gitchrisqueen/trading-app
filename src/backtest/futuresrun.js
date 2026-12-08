@@ -33,9 +33,11 @@ const {continuousSeries, definitionToContract, rollFills} = require('./cmecontin
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
 const {ctFields, isoDate, sessionBounds, tradeDate, buildSessionBars} = require('./cmesessions');
-const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays} = require('./cmecalendar');
+const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar} =
+    require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
+const {ticksToPrice} = require('../engine/exits');
 
 const DAY_MS = 86400000;
 const ROOTS = Object.freeze(['ES', 'NQ', 'GC']);
@@ -288,7 +290,8 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     aligned.rollOpens = rollOpens(aligned, minuteBars);
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
-    aligned.gapSetups = setups ? gapSetups(aligned, root) : new Map();
+    aligned.gapSetups = setups && hasGapSetups(root) ?
+        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to})) : new Map();
     return aligned;
 }
 
@@ -297,10 +300,11 @@ function loadSeries({dataset, root, from, to, setups = false}) {
  * 08:30 CT RTH open bar, when the engine may act on one. They are read from the series the engine sees (the adjusted
  * prices, so a gap never spans two price levels) and from its trade-date daily bars for the ATR(14) known at the prior
  * session's close. A record holds only what is known at its `orderTime` (the first-hour range is gated by
- * `firstHourAt` and not read here). GC has none (P14): an empty map.
+ * `firstHourAt` and not read here). GC has none (P14): an empty map. `calendar` is the root's `reconciledCalendar`
+ * (issue #456): the session closes and the completeness of each RTH come from it, not from the caller.
  * @returns {Map<number, Object>}
  */
-function gapSetups(series, root) {
+function gapSetups(series, root, calendar) {
     if (!hasGapSetups(root)) return new Map();
     const bars = [];
     for (let i = 0; i < series.length; i++) {
@@ -308,7 +312,7 @@ function gapSetups(series, root) {
             close: series.close[i], volume: series.volume[i]});
     }
     const daily = buildSessionBars(bars, {timeframes: [1440]}).bars[1440];
-    const setups = buildSetups(bars, {root, atrBefore: (date) => dailyAtrBefore(daily, date)});
+    const setups = buildSetups(bars, {root, calendar, atrBefore: (date) => dailyAtrBefore(daily, date)});
     return new Map(setups.map((s) => [s.orderTime, s]));
 }
 
@@ -395,10 +399,29 @@ class FuturesBroker extends DatedBroker {
     }
 }
 
+/**
+ * A price within float noise of the tick grid, as the tick decimal (issue #495); any other price unchanged. On GC's
+ * 0.1 tick, 99.6 + 2.5 is 102.10000000000001 in floating point: that is 1021 ticks, and is given as 102.1.
+ */
+function onGrid(price, tick) {
+    const units = price / tick;
+    const near = Math.round(units);
+    return Math.abs(units - near) < 1e-9 ? ticksToPrice(near, tick) : price;
+}
+
 /** The dated-futures connector on a CME series: linear marks, its own broker, rolls at the next open. */
 class FuturesConnector extends DatedConnector {
     get marksLinear() {
         return true;
+    }
+
+    /** The raw price of an engine price, without the float noise of the offset (onGrid). */
+    toFillPrice(price) {
+        return onGrid(super.toFillPrice(price), this.series.tick);
+    }
+
+    _toEngine(rawPrice) {
+        return onGrid(super._toEngine(rawPrice), this.series.tick);
     }
 
     _createBroker(options) {
@@ -482,4 +505,4 @@ function summarise(connector) {
 
 module.exports = {ROOTS, CYCLES, PREREGISTERED_COSTS, PREREGISTERED_EQUITY_USD, WARMUP_MARGIN_MS, FuturesRunError,
     FuturesBroker, FuturesConnector, instrumentOf, runSpec, firstNoticeDate, provenance, loadSeries, loadRange,
-    prepare, rawBars, summarise, rollOpens, dataStartMs, gapSetups};
+    prepare, rawBars, summarise, rollOpens, dataStartMs, gapSetups, onGrid};

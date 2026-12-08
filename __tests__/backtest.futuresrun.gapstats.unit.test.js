@@ -38,7 +38,8 @@ describe('the setups are built only when asked for', () => {
         expect(futuresRun.loadSeries(range()).gapSetups.size).toBe(0);
         const asked = futuresRun.loadSeries(Object.assign(range(), {setups: true}));
         expect(asked.gapSetups.size).toBeGreaterThan(0);
-        expect(asked.gapSetups.size).toBe(futuresRun.gapSetups(asked, 'ES').size);
+        // The builder takes only a reconciled calendar (issue #456)
+        expect(() => futuresRun.gapSetups(asked, 'ES')).toThrow(/reconciledCalendar/);
     });
 
     /** Run `use(futuresRun)` on a copy of the module whose setup builder counts its calls. */

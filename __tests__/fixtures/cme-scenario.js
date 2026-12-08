@@ -27,6 +27,19 @@ const EXPIRY = {ESU3: Date.UTC(2023, 8, 15, 13, 30), ESZ3: Date.UTC(2023, 11, 15
     ESH4: Date.UTC(2024, 2, 15, 13, 30), ESF4: Date.UTC(2024, 0, 19, 14, 30), NQH4: Date.UTC(2024, 2, 15, 13, 30)};
 // ESF4 is outside the held cycle and NQH4 another root: listed in definitions.csv, never read
 const IDS = {ESU3: '101', ESZ3: '102', ESH4: '103', ESF4: '104', NQH4: '105'};
+/**
+ * The same scenario on NQ or GC (issue #495): the three ES contracts renamed to the root's own, with the root's tick
+ * and point value. GC holds G, J, M, Q and Z: GCZ3 rolls into GCG4 before GCZ3's first notice day (2023-11-30), and
+ * GCQ3 expired before the range. ESH4 stays listed as another root, never read.
+ */
+const ROOTS = {
+    ES: {names: {ESU3: 'ESU3', ESZ3: 'ESZ3', ESH4: 'ESH4'}, tickSize: '0.25', pointValue: '50'},
+    NQ: {names: {ESU3: 'NQU3', ESZ3: 'NQZ3', ESH4: 'NQH4'}, tickSize: '0.25', pointValue: '20',
+        expiry: {NQU3: EXPIRY.ESU3, NQZ3: EXPIRY.ESZ3, NQH4: EXPIRY.NQH4, ESH4: EXPIRY.ESH4}},
+    GC: {names: {ESU3: 'GCQ3', ESZ3: 'GCZ3', ESH4: 'GCG4'}, tickSize: '0.1', pointValue: '100', unit: 'TRYOZ',
+        expiry: {GCQ3: Date.UTC(2023, 7, 29, 17, 30), GCZ3: Date.UTC(2023, 11, 27, 18, 30),
+            GCG4: Date.UTC(2024, 1, 27, 18, 30), ESH4: EXPIRY.ESH4}},
+};
 
 const row = (b) => `${b.time},${b.open},${b.high},${b.low},${b.close},${b.volume}`;
 
@@ -52,9 +65,12 @@ function rthBar(date, minute, price) {
  * is held first and rolls into ESZ3 by volume on that date, at the same price (a gap of 0). `closeDates` adds the
  * boring 15:59 CT bar of ESH4 on those trade dates after the scenario
  * (the scenario's own trade date, 2024-01-10, then has its close, so a window can hold that day's daily point).
+ * `root` writes the scenario on NQ or GC instead (see ROOTS; the default ES is unchanged), and `shift` adds that much
+ * to every price of every contract (the roll's gap stays -2.5).
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
-function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, closeDates = [], rth = false} = {}) {
+function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, closeDates = [], rth = false,
+    root = 'ES', shift = 0} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -80,13 +96,37 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
     for (const b of s.bars) bars.ESH4.push(Object.assign({}, b, {open: b.open + BASIS, high: b.high + BASIS,
         low: b.low + BASIS, close: b.close + BASIS}));
     for (const date of closeDates) bars.ESH4.push(closeBar(date, 100 + BASIS, 20));
+    if (root !== 'ES') return writeOtherRoot(outDir, bars, ROOTS[root], shift, s, need);
     const defs = new Map(Object.keys(IDS).map((symbol) => [IDS[symbol], {symbol, instrumentId: IDS[symbol],
         root: symbol.slice(0, 2), expirationMs: EXPIRY[symbol], tickSize: '0.25',
         pointValue: symbol.startsWith('NQ') ? '20' : '50', unitOfMeasure: 'IPNT',
         currency: 'USD'}]));
     const store = new Map(Object.entries(bars).filter(([, list]) => list.length).map(([symbol, list]) => [symbol,
-        {rows: list.map(row),
+        {rows: list.map((b) => row(shifted(b, shift))),
         fromMs: list[0].time, toMs: list[list.length - 1].time}]));
+    writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
+    return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),
+        to: new Date(s.end).toISOString()};
+}
+
+/** A bar with `shift` added to its four prices (rounded to 1e-9, so a shifted price is the decimal it reads as). */
+function shifted(b, shift) {
+    if (shift === 0) return b;
+    const add = (x) => Math.round((x + shift) * 1e9) / 1e9;
+    return Object.assign({}, b, {open: add(b.open), high: add(b.high), low: add(b.low), close: add(b.close)});
+}
+
+/** The ES bars written under the root's own symbols, tick and point value (writeCmeScenario's `root`). */
+function writeOtherRoot(outDir, bars, spec, shift, s, need) {
+    const symbols = Object.values(spec.names).concat(['ESH4']);
+    const defs = new Map(symbols.map((symbol, i) => [String(201 + i), {symbol, instrumentId: String(201 + i),
+        root: symbol.slice(0, 2), expirationMs: spec.expiry[symbol], tickSize: symbol === 'ESH4' ? '0.25' :
+            spec.tickSize, pointValue: symbol === 'ESH4' ? '50' : spec.pointValue,
+        unitOfMeasure: symbol === 'ESH4' ? 'IPNT' : spec.unit || 'IPNT',
+        currency: 'USD'}]));
+    const store = new Map(Object.entries(bars).filter(([, list]) => list.length).map(([symbol, list]) =>
+        [spec.names[symbol], {rows: list.map((b) => row(shifted(b, shift))), fromMs: list[0].time,
+            toMs: list[list.length - 1].time}]));
     writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
     return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),
         to: new Date(s.end).toISOString()};

@@ -1121,5 +1121,7 @@ SimBroker.DEFAULT_INSTRUMENT = DEFAULT_INSTRUMENT;
 SimBroker.ORDER_TYPES = ORDER_TYPES;
 // The fees charged on an instrument that carries none (a legacy config); the V13 cost filter's run params read them
 SimBroker.DEFAULT_FEES = Object.freeze({makerFee: DEFAULT_MAKER_FEE, takerFee: DEFAULT_TAKER_FEE});
+// The grid check the broker refuses prices with; the run's refusal counts use the same one (issue #495)
+SimBroker.isOnGrid = isOnGrid;
 
 module.exports = SimBroker;

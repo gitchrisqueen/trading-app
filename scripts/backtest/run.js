@@ -17,7 +17,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
-const {runBacktest, resolveTimeframes, warmupStart, hashJson, PRESETS} = require('../../src/backtest/runner');
+const {runBacktest, resolveTimeframes, warmupStart, hashJson, refusalCounts, PRESETS} =
+    require('../../src/backtest/runner');
 const {CONTEXT_RULES, ZONE_DETECTIONS, FRESHNESS_RULES, SCORING_RULES, SCORE_MODES, createParams,
     DEFAULT_PARAMS, assertScoringRules} = require('../../src/engine/params');
 const exits = require('../../src/engine/exits');
@@ -801,7 +802,7 @@ async function runFromConfig(config, {out = 'runs', runId, log = () => {}, evalD
             ledgerSha256: result.manifest.ledger_sha256,
             wallSeconds: Number(process.hrtime.bigint() - began) / 1e9,
             summary: {bars_replayed: summary.bars_replayed, fills: summary.fills,
-                order_requests: summary.order_requests},
+                order_requests: summary.order_requests, refusals: summary.refusals},
             metrics: metrics, metricsError: report ? metricsError : 'report skipped (--no-report)',
             halt: result.result.halt,
         }, {time: now()});
@@ -902,15 +903,40 @@ function datedData(config, loadFrom, replayTo, connector) {
 }
 
 /**
- * Replay a config and write its run folder: `replayInMemory`, then `writeReplay`. Unchanged in what it writes.
+/**
+ * A CME futures run stops on any order price off the root's tick grid (issue #495): an entry, stop or target the
+ * broker refused for its price, or a stop edit it refused the same way. The engine rounds with the root's tick
+ * (docs/futures-run.md, "Tick grid"), so a refusal means a price path that skips it; scoring the run would hide
+ * the trades it did not take. requests.json and rejections.json are on disk by then; no manifest is written.
+ */
+function assertOnGrid(refusals, root, tickSize) {
+    const count = refusals.by_reason.off_grid + refusals.off_grid_stop_edits;
+    if (count === 0) return;
+    throw new futuresRun.FuturesRunError(`${count} order price(s) off the ${root} tick grid (${tickSize}) were ` +
+        `refused: ${refusals.entry_by_reason.off_grid} entry order(s), ` +
+        `${refusals.by_reason.off_grid - refusals.entry_by_reason.off_grid} other order(s), ` +
+        `${refusals.off_grid_stop_edits} stop edit(s); see rejections.json and requests.json`, 'OFF_GRID');
+}
+
+/**
+ * Replay a config and write its run folder: `replayInMemory`, then `writeReplay`. Unchanged in what it writes: a run
+ * stopped off the tick grid (`OFF_GRID`) still leaves its records and no manifest.
  */
 async function replay(config, configHash, id, dir, state, options) {
-    return writeReplay(dir, await replayInMemory(config, configHash, id, state, options));
+    let replayed;
+    try {
+        replayed = await replayInMemory(config, configHash, id, state, options);
+    } catch (error) {
+        if (error.records) writeRecords(dir, error.records);
+        throw error;
+    }
+    return writeReplay(dir, replayed);
 }
 
 /**
  * Replay a config without writing anything (issue #441: the futures holdout command keeps every trade in memory until
- * its record exists). Returns {manifest, result}; `writeReplay` writes the run folder from it.
+ * its record exists). Returns {manifest, result}; `writeReplay` writes the run folder from it. An `OFF_GRID` error
+ * carries the run's records as `error.records`, for `replay` to write.
  */
 async function replayInMemory(config, configHash, id, state, {log, evalDir, trialInfo, git}) {
     const replayFrom = Date.parse(config.from);
@@ -1022,6 +1048,16 @@ async function replayInMemory(config, configHash, id, state, {log, evalDir, tria
     }));
     const finished = process.hrtime.bigint();
 
+    const tickSize = connector.broker.getInstrumentSpec(connector.instrument).tickSize;
+    const refusals = refusalCounts({rejections: result.rejections, requests: result.requests, tickSize});
+    if (cme) {
+        try {
+            assertOnGrid(refusals, config.cmeFutures.root, tickSize);
+        } catch (error) {
+            throw Object.assign(error, {records: result});
+        }
+    }
+
     const replaySeconds = Number(finished - loaded) / 1e9;
     const manifest = {
         run_id: id,
@@ -1046,6 +1082,8 @@ async function replayInMemory(config, configHash, id, state, {log, evalDir, tria
             // Repeat closes the connector accepted without a new order (docs/backtest.md, "Known limits")
             closes_already_pending: result.requests.filter(r => r.method === 'closeOpenPosition' &&
                 r.args[1] === 'already pending').length,
+            // Order refusals by reason (issue #495, docs/backtest.md "Refused orders")
+            refusals: refusals,
             // The zone-pair queue rules of the zone strategy (issue #193): brackets dropped for a stale score,
             // queued brackets replaced, decisions not queued because the pair had a bracket on the exchange
             zone_pair_queue: typeof result.engine.getZonePairCounts === 'function' ?
@@ -1069,13 +1107,18 @@ async function replayInMemory(config, configHash, id, state, {log, evalDir, tria
     return {manifest, result};
 }
 
-/** Write a replay's run folder: the ledger, the order, rejection and decision records, then the manifest. */
-function writeReplay(dir, {manifest, result}) {
+/** The ledger and the order, rejection and decision records of a replay. */
+function writeRecords(dir, result) {
     // The bytes of JSON.stringify(ledger) + '\n', written in pieces: a multi-year ledger is too long for one string
     writeJsonArray(path.join(dir, 'ledger.json'), result.ledger);
     fs.writeFileSync(path.join(dir, 'requests.json'), JSON.stringify(result.requests) + '\n');
     fs.writeFileSync(path.join(dir, 'rejections.json'), JSON.stringify(result.rejections) + '\n');
     fs.writeFileSync(path.join(dir, 'decisions.json'), JSON.stringify(result.decisions) + '\n');
+}
+
+/** Write a replay's run folder: the records, then the manifest. */
+function writeReplay(dir, {manifest, result}) {
+    writeRecords(dir, result);
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     return {dir, manifest, result};
 }

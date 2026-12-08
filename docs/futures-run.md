@@ -56,7 +56,9 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    `assertReconciled` against the calendar table of `cmecalendar.js`: a weekday with no bars and no table entry, or an
    unlisted short session, stops the run (pre-registration section 2). Weekdays before the first or after the last
    trade date with bars count too, so data that starts late or ends early inside the range is refused (`CALENDAR`).
-   The table is still rule-derived and unverified (#435, #456).
+   The table's dates and early-close times are checked against the research-window data
+   ([research/cme-calendar-check.md](research/cme-calendar-check.md)); an entry outside that window is
+   `verified: false`, and each setup record says so in `calendarVerified`.
 4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
@@ -74,6 +76,27 @@ of an `ota` run"), a single year replays in about two minutes, while the six-yea
    `reference_close`. Flat at a roll, nothing is booked.
 7. **Daily bars are trade dates.** The `cme` venue builds the `1D` bar from 17:00 CT to 16:00 CT
    (`sessionBucket`); intraday bars are UTC buckets, whose edges are CT hour edges.
+
+## Tick grid (issue #495)
+
+The engine rounds every price it computes with the tick of the instrument it trades, which on a futures run is the
+root's own: ES and NQ 0.25, GC 0.10 (`runSpec`, from `cmecontracts.js`). The engine reads it through the connector's
+instrument spec (`TradingLogic.getTickSize`), the same spec the broker checks orders against, so the two cannot
+differ. A limit entry is the zone's line, a bar price of the adjusted series; that series is raw plus a whole number
+of ticks, so the entry is on the grid whenever the raw bars are. Stops, targets, partial targets and trailing stops
+are rounded to the tick. A confirmation or gap entry is a market order, at no price.
+
+On GC, a whole number of 0.10 ticks is given as its decimal (99.6, not 99.60000000000001), in the engine
+(`exits.ticksToPrice`) and in the connector's conversion between the two price spaces (`onGrid`). ES and NQ ticks are
+binary fractions and multiply exactly.
+
+The run counts the orders the broker refused (`summary.refusals`, [backtest.md](backtest.md), "Refused orders"), and
+**fails** (`OFF_GRID`) when any order price was refused as off the grid, an entry or any other order, or a stop edit
+was. The check runs after the window's replay, so the window costs its full replay before it fails.
+`requests.json` and `rejections.json` are written first; no manifest is, the run gets `error.json` and a `failed`
+trial record, so a walk-forward over it stops at that window. A futures run is scored only when every order it
+asked for was on the grid. The test that a 0.25 grid on GC is caught is in
+`__tests__/backtest.futuresrun.tickgrid.unit.test.js`.
 
 ## Money
 
@@ -139,7 +162,10 @@ times the daily ATR(14), P13 not against the ITF trend, P14 none for GC, P20 RTH
 at any score of 8 or more. `cmesetups.buildSetups` reads the setups from the series the engine sees (adjusted prices)
 and its trade-date daily bars; the run keys them by `orderTime`, the close of the 08:30 CT bar. They are built only for
 an `ota` replay (`loadSeries` takes `setups`, `prepare` takes `scoreMode`): any other run, and the report's second load
-of the held contract's bars, builds none (issue #481).
+of the held contract's bars, builds none (issue #481). The run passes the reconciled calendar of the root (the table
+checked against the loaded trade dates), so session closes come from the table. A date whose prior RTH is truncated or
+holed has no gap, and a date with a partial first hour has no first-hour range (`gapSkipped`, `firstHourFlag`;
+[cme-sessions.md](cme-sessions.md)).
 
 - After every 1-minute bar the runner asks the engine (`onMinuteClose`). Only the futures connector offers setups
   (`getGapSetup`), so no other run calls it. A setup is offered once, at its `orderTime`: never later in the day.
@@ -155,8 +181,10 @@ of the held contract's bars, builds none (issue #481).
   `first_hour`: true when the entry filled from 08:30 to before 09:30 CT on its trade date. It decides nothing. GC has
   no RTH, so it is empty there. A futures walk-forward writes the column in `trades.csv` even when no out-of-sample
   trade exists, so the six cells' files share one header (issue #482).
-- Early closes are not passed to the setups: on a short day the prior close is the last printed bar, which is what rule
-  5.3 asks for; the calendar check stops a run on an unlisted short session (#456 tracks the rest).
+- The reconciled calendar gives the setups each date's session close (an abbreviated day ends at its table close, not
+  16:00 CT). The record carries the prior-close bar time and the prior RTH minute count; a truncated or holed prior RTH
+  gives no gap (`gapSkipped`), and a partial first hour gives no first-hour range (`firstHourFlag`). See
+  [cme-sessions.md](cme-sessions.md).
 
 - **What the engine did with each setup.** An `ota` run's manifest holds `futures.gap_setups`: `offered` (every
   setup the engine was handed, one per trade date with an RTH open), `no_gap` (offered, no gap direction), `taken` (a
@@ -234,9 +262,18 @@ timeout --signal=TERM 24h \
 ### If a cell stops partway
 
 - The stopped cell is abandoned, never resumed (there is no resume). Its `walkforward/<id>/progress.json` says `failed`
-  (`DATA_CHANGED`, an engine error) or `running` (a kill, including the `timeout` kill: the last window listed is the
-  last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the pipeline
-  above is non-zero for a failure.
+  (`DATA_CHANGED`, `OFF_GRID`, an engine error) or `running` (a kill, including the `timeout` kill: the last window
+  listed is the last one that finished). A `done` status with a `metrics.json` is a finished cell. The exit code of the
+  pipeline above is non-zero for a failure.
+- `OFF_GRID` (see "Tick grid"): the window's replay finished, then failed because the broker refused an order price off
+  the root's tick grid. `progress.json` names the window's run id. Open `walkforward/<id>/runs/<run id>/error.json`
+  (its message gives the counts: entry orders, other orders, stop edits), then `rejections.json` (each refused order,
+  its label and the broker's reason) and `requests.json` (every price sent) in the same folder. A refused price that
+  is a bar price of the data (a limit entry at a zone line) points at raw bars off the grid, a data problem; any other
+  refused price points at the engine or the connector, which is the code. Either way `OFF_GRID` is **not** a cause
+  outside the strategy and the code: do not use the cell's one re-run on it. Stop, file an issue with the counts and
+  the run id, and leave the decision to the repository owner. The failed window's trial stays in the ledger and counts
+  toward N, like any other failure.
 - After a `timeout` kill, check with `ps` that no node process of that run is left before starting anything else. This
   document does not verify that the ledger is consistent after a kill: run `npm run eval:trials` (it verifies the
   chain and lists abandoned trials) before any re-run.

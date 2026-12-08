@@ -12,11 +12,15 @@
  * entry in that window whose behaviour the data shows: no bars (closed), an abbreviated session (`open`), or a
  * short session (an early close). CME's calendar page (https://www.cmegroup.com/trading-hours.html) answered
  * HTTP 403 and timed out on 2026-12-08, so entries outside the window stay `verified: false`, and so does an entry
- * whose cause no CME notice explains. Clock times of early closes are in the results document, not in this table.
+ * whose cause no CME notice explains. Each entry also carries `closes`, the session close of each root it applies
+ * to, as a CT minute of the day (issue #456). The times are read from the same results document, so an entry outside
+ * the checked window has the time of the same day in the window, and the same `verified: false`. A trade date with no
+ * entry runs to the regular 16:00 CT close. `reconciledCalendar` is what setup detection takes: the table checked
+ * against the data's own trade dates.
  */
 'use strict';
 
-const {tradeDate, isoDate, parseTradeDate, sessionBounds} = require('./cmesessions');
+const {tradeDate, isoDate, parseTradeDate, sessionBounds, CLOSE_MINUTE_CT} = require('./cmesessions');
 
 const DAY_MS = 86400000;
 const MINUTE_MS = 60000;
@@ -82,6 +86,27 @@ function julyThirdEarly(year) {
     return dow >= 2 && dow <= 5 ? isoDate(Date.UTC(year, 6, 3)) : null;
 }
 
+/**
+ * Session close of a root on an expected day, as a CT minute of the day, from the clock times in
+ * docs/research/cme-calendar-check.md (last bar's end in the research-window data): holidays 12:00 for ES and NQ;
+ * gold 12:00 until 2021, 13:30 from 2022 (12:00 on 4 July 2025); the day after Thanksgiving, Christmas Eve and 3 July
+ * 12:15 for ES and NQ (gold 12:45, and 13:45 from 2024 on the day after Thanksgiving); Good Friday on a jobs-report
+ * day 08:15; the two national days of mourning 08:30; the gold halt of 2020-06-30 09:11.
+ */
+function closeMinuteFor(name, date, root) {
+    const equity = root !== 'GC';
+    if (name.startsWith('National Day of Mourning')) return 8 * 60 + 30;
+    if (name.startsWith('Gold session halt')) return 9 * 60 + 11;
+    if (name === 'Good Friday') return 8 * 60 + 15;
+    if (name === 'Day after Thanksgiving') return equity ? 12 * 60 + 15 : (date < '2024-01-01' ? 12 * 60 + 45 :
+        13 * 60 + 45);
+    if (name === 'Christmas Eve') return equity ? 12 * 60 + 15 : 12 * 60 + 45;
+    if (name === 'Day before Independence Day') return 12 * 60 + 15;
+    if (name === 'Juneteenth') return equity ? 12 * 60 : 13 * 60 + 30;
+    if (equity || date < '2022-01-01' || date === '2025-07-04') return 12 * 60;
+    return 13 * 60 + 30;
+}
+
 /** Roots that trade an abbreviated session on a holiday (the data shows which); the others are closed. */
 function openRoots(name, date) {
     if (name === 'New Year\'s Day' || name === 'Christmas Day') return [];
@@ -135,6 +160,8 @@ function expectedDays(year) {
         const out = {date, name, kind, roots, verified: inWindow && !unexplained, source: notice || CALENDAR_SOURCE,
             note: unexplained ? UNEXPLAINED_NOTE : (inWindow ? CHECKED_NOTE : SOURCE_NOTE)};
         if (kind === 'holiday') out.open = openRoots(name, date);
+        out.closes = Object.freeze(Object.fromEntries((kind === 'holiday' ? out.open : roots)
+            .map((r) => [r, closeMinuteFor(name, date, r)])));
         return Object.freeze(out);
     }).sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -221,4 +248,54 @@ function assertReconciled(report) {
     return report;
 }
 
-module.exports = {CALENDAR_SOURCE, expectedDays, expectedDayTable, observedSessions, reconcile, assertReconciled};
+const RECONCILED = new WeakSet();
+
+/**
+ * The expected-days table of one root checked against the data's own trade dates, the form setup detection takes
+ * (issue #456). It throws (`assertReconciled`) when a weekday has no bars and no table entry, or a short session is
+ * not in the table. With `from` and `to` (ms, [from, to)) a session cut by a range edge is not checked, as the futures
+ * run does. The result answers, per trade date: whether the data has it (`hasSession`), its table entry (`entry`),
+ * whether the root is closed on it (`isClosed`: a holiday the root does not trade) and the session close as a CT
+ * minute (`closeMinuteCt`; 16:00 CT for a date with no entry). Only this function makes one (`isReconciledCalendar`).
+ * @param {Array<Object>} sessions result of `observedSessions`
+ * @param {string} root ES, NQ or GC
+ * @returns {{root: string, report: Object, hasSession: function, entry: function, isClosed: function,
+ *   closeMinuteCt: function}}
+ */
+function reconciledCalendar(sessions, root, {from, to} = {}) {
+    if (!ALL_ROOTS.includes(root)) throw new RangeError(`unknown root ${root}`);
+    if (!Array.isArray(sessions) || sessions.length === 0) throw new Error('no trade date to reconcile');
+    const years = sessions.map((s) => Number(s.tradeDate.slice(0, 4)));
+    const table = expectedDayTable(Math.min(...years), Math.max(...years), root);
+    const checked = from === undefined || to === undefined ? sessions : sessions.filter((s) => {
+        const b = sessionBounds(s.tradeDate);
+        return b.openMs >= from && b.closeMs <= to;
+    });
+    const report = assertReconciled(reconcile(checked, table));
+    const entries = new Map(table.map((e) => [e.date, e]));
+    const dates = new Set(sessions.map((s) => s.tradeDate));
+    const isClosed = (date) => {
+        const e = entries.get(date);
+        return Boolean(e && e.kind === 'holiday' && !e.open.includes(root));
+    };
+    const calendar = Object.freeze({
+        root, report,
+        hasSession: (date) => dates.has(date),
+        entry: (date) => entries.get(date) || null,
+        isClosed,
+        closeMinuteCt: (date) => {
+            const e = entries.get(date);
+            return e && !isClosed(date) ? e.closes[root] : CLOSE_MINUTE_CT;
+        },
+    });
+    RECONCILED.add(calendar);
+    return calendar;
+}
+
+/** True for an object `reconciledCalendar` returned. */
+function isReconciledCalendar(calendar) {
+    return RECONCILED.has(calendar);
+}
+
+module.exports = {CALENDAR_SOURCE, expectedDays, expectedDayTable, observedSessions, reconcile, assertReconciled,
+    reconciledCalendar, isReconciledCalendar};
