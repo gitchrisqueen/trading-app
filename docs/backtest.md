@@ -128,8 +128,21 @@ If Deribit's rates change, a change to the defaults alters every later result an
 | `requests.json` | Every order call the engine made (`placeOrder`, `cancelByLabel`, `editStopOrder`, `closeOpenPosition`) with its arguments and the simulated time |
 | `rejections.json` | Every `placeOrder` the simulated broker refused (issue #299): `time` (simulated, ms), `uid`, `label`, `order_type` and the broker's `reason`. `[]` when none. Its sha256 is `rejections_sha256` in the manifest. Runs from before it have no file, and the report then keeps the wording "a broker rejection is not recorded" |
 | `decisions.json` | One record each time the engine added a bracket to its queue: uid, time, direction, zone type, timeframe role and value, odds-enhancer breakdown and score, curve and trend keys, reward-to-risk (`docs/backtest-metrics.md`). Reporting only: it changes no decision |
-| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit and `dirty` flag (the same git state as the trial's `started` record, so `eval/trials/` is excluded), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, account) and timings |
+| `manifest.json` | The trial id, the normalised config and its sha256, the data manifest's sha256 and the sha256 of every CSV file loaded, the git commit and `dirty` flag (the same git state as the trial's `started` record, so `eval/trials/` is excluded), the ledger's sha256, a summary (bars replayed, order requests, fills, repeat closes accepted as already pending, refused orders by reason (below), account) and timings |
 | `error.json` | Only when the run failed: the trial id, the error, the simulated time reached and the bars replayed. A run that fails during the replay writes no ledger and no manifest, and gets a `failed` record in the trial ledger. If the ledger cannot be written after the results were (a lock or disk error), `ledger.json` and `manifest.json` sit beside `error.json`, and the trial stays `started` (abandoned) or, when the `failed` write works, `failed` |
+
+**Refused orders** (issue #495). `summary.refusals` counts what the broker refused, and the trial's `finished` record
+carries the same object:
+
+| Field | Meaning |
+|---|---|
+| `total` | Every refused `placeOrder` (the rows of `rejections.json`) |
+| `by_reason` | The same, as `off_grid` (a price that is not a multiple of the instrument's tick), `size` (an amount that is not a multiple of the contract size) or `other` |
+| `entry_by_reason` | The entry orders among them (the label ends in `entry`), by the same reasons |
+| `off_grid_stop_edits` | `editStopOrder` requests whose stop price is off the tick grid. The broker refuses those by answering false, not with an error, so they are not in `rejections.json` |
+
+A BTC run only counts them. A CME futures run fails on any off-grid refusal ([futures-run.md](futures-run.md), "Tick
+grid"). A manifest or record written before issue #495 has no `refusals`.
 
 Run ids are never reused. The id is checked and its folder created before any data is read; an id that is `.`,
 `..`, starts with a dot or holds anything but letters, digits, `.`, `_` and `-` is refused, and so is an id whose
