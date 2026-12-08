@@ -23,9 +23,9 @@ const DAY = 86400000;
 const RTH = Array.from({length: 390}, (_, i) => 510 + i);
 
 /** The reconciled calendar of the trade dates a series has, each session running to its 16:00 CT close. */
-function calendarOf(s, root = 'ES') {
+function calendarOf(s, root = 'ES', make = reconciledCalendar) {
     const dates = [...new Set([...s.time].map((t) => isoDate(t - 8 * 3600000)))].sort();
-    return reconciledCalendar(dates.map((d) => ({tradeDate: d, firstMs: sessionBounds(d).openMs,
+    return make(dates.map((d) => ({tradeDate: d, firstMs: sessionBounds(d).openMs,
         lastEndMs: sessionBounds(d).closeMs, minutes: 1380})), root);
 }
 
@@ -78,6 +78,47 @@ describe('the setups of a futures run', () => {
         const last = [...futuresRun.gapSetups(short, 'ES', calendarOf(short)).values()].pop();
         expect(last).toMatchObject({tradeDate: '2024-01-24', gap: null, gapDirection: null,
             gapSkipped: 'prior-rth-incomplete', priorRthMinutes: 330, priorRthExpectedMinutes: 390});
+    });
+
+    /** The series with two minutes of the prior RTH (2024-01-23) taken out of the middle. */
+    function holed() {
+        const s = series();
+        const hole = (t) => t >= ctToUtc(2024, 0, 23, 12 * 60) && t < ctToUtc(2024, 0, 23, 12 * 60 + 2);
+        const keep = [...s.time].map((t) => !hole(t));
+        const cut = (a) => Float64Array.from([...a].filter((_, i) => keep[i]));
+        return {...s, length: cut(s.time).length, time: cut(s.time), open: cut(s.open), high: cut(s.high),
+            low: cut(s.low), close: cut(s.close), volume: cut(s.volume)};
+    }
+
+    test('the missing minutes a prior RTH may have are the root\'s value in the product table (issue #513)', () => {
+        const s = holed();
+        const last = (map) => [...map.values()].pop();
+        expect(last(futuresRun.gapSetups(s, 'ES', calendarOf(s)))).toMatchObject({gapSkipped: 'prior-rth-incomplete',
+            priorRthMinutes: 388, gapDirection: null});
+        expect(last(futuresRun.gapSetups(s, 'ES', calendarOf(s), {maxMissingMinutes: 2})))
+            .toMatchObject({gapSkipped: null, gapDirection: 'UP'});
+        // A product table that allows two minutes for ES gives the gap with no option passed; NQ keeps its own value
+        jest.isolateModules(() => {
+            const real = jest.requireActual('../src/backtest/cmecontracts');
+            jest.doMock('../src/backtest/cmecontracts', () => ({...real, PRODUCTS: Object.freeze({...real.PRODUCTS,
+                ES: Object.freeze({...real.PRODUCTS.ES, maxMissingMinutes: 2})})}));
+            const isolated = require('../src/backtest/futuresrun');
+            const make = require('../src/backtest/cmecalendar').reconciledCalendar;
+            expect(last(isolated.gapSetups(s, 'ES', calendarOf(s, 'ES', make)))).toMatchObject({gapSkipped: null,
+                gapDirection: 'UP'});
+            expect(last(isolated.gapSetups(s, 'NQ', calendarOf(s, 'NQ', make)))).toMatchObject(
+                {gapSkipped: 'prior-rth-incomplete'});
+        });
+        jest.dontMock('../src/backtest/cmecontracts');
+    });
+
+    test('every root has a whole, non-negative maxMissingMinutes in the product table', () => {
+        const {PRODUCTS} = require('../src/backtest/cmecontracts');
+        for (const root of ['ES', 'NQ', 'GC']) {
+            expect(Number.isInteger(PRODUCTS[root].maxMissingMinutes)).toBe(true);
+            expect(PRODUCTS[root].maxMissingMinutes).toBeGreaterThanOrEqual(0);
+            expect(PRODUCTS[root].maxMissingMinutes).toBeLessThanOrEqual(15);
+        }
     });
 
     test('GC has no RTH, so no setup (P14)', () => {
