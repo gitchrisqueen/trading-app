@@ -10,11 +10,12 @@ research for backtests only, not trading advice.
 
 ## 0. Sources and how they are cited
 
-Every source is paraphrased; nothing is copied. URLs were checked on 2026-12-08 (each returned HTTP 200).
+Every source is paraphrased; nothing is copied. The S2 and S3 URLs were checked on 2026-12-08 (each returned HTTP 200).
+S1 is cited by title, author and year only, with no link.
 
 | Tag | Document | Public copy | Status |
 |---|---|---|---|
-| S1 | "5 years of Sam Seiden supply and demand teaching": class notes and first-person articles whose author says he teaches at OTA (pages 60 and 93) (the scoring sheet is on its pages 2 to 5) | https://faratrade.ir/wp-content/uploads/2020/08/5-years-of-sam-seiden-supply-and-demand-teaching-1.pdf | Hosted by a third party (faratrade.ir), not on an OTA site. The title is the file's name; the file does not say who compiled it. Page numbers are PDF pages |
+| S1 | "5 years of Sam Seiden supply and demand teaching"; author Sam Seiden (class notes and first-person articles whose author says he teaches at OTA, pages 60 and 93), compiler not named; undated, its newest dated item from 2010. The scoring sheet is on its pages 2 to 5 | none cited | Third-party compilation; no authorised public copy found. Page numbers are PDF pages |
 | S2 | OTA "Supply and Demand Levels User Guide" (the Grid) | https://myotaenlightstorage.blob.core.windows.net/pub/SupplyDemandLevelsUserGuide.pdf | Hosted on an OTA storage URL; its last page (page 6) carries a 2016 OTA copyright line |
 | S3 | OTA "Core Strategy Course" curriculum, day by day | https://www.sharekhan.com/MediaGalary/docs/CoreStrategyCourse-201805051400238399966.pdf | Hosted on sharekhan.com; each page's footer carries a 2018 OTA copyright line. Topics only, no rules |
 | W | `wiki/TradingStrategyDoc.md` (cited by heading) and its spec `wiki/TradingStrategyDoc_text_only.md` (cited as "spec section N") | this repo | The repo's own strategy document |
