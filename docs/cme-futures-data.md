@@ -207,11 +207,24 @@ the first real batch run should be one small `ohlcv-1m` year with `--price-only`
 
 ```
 <out>/manifest.json            sha256, bytes and rows of every file below, plus a summary
-<out>/definitions.csv          symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency
+<out>/definitions.csv          symbol,instrument_id,root,expiration_ms,tick_size,point_value,unit_of_measure,currency,raw_symbol
 <out>/settlements.csv          symbol,instrument_id,session_date,settlement_price,stat_flags
-<out>/<ROOT>/<SYMBOL>/bars.csv         time_ms,open,high,low,close,volume
-<out>/<ROOT>/<SYMBOL>/manifest.json    the per-file manifest `loadBars` reads (resolution "1", sha256, rows, from_ms, to_ms)
+<out>/<ROOT>/<CONTRACT>/bars.csv         time_ms,open,high,low,close,volume
+<out>/<ROOT>/<CONTRACT>/manifest.json    the per-file manifest `loadBars` reads (resolution "1", sha256, rows, from_ms,
+                                         to_ms, plus raw_symbol and instrument_id)
 ```
+
+- **Contract names (issue #475).** `<CONTRACT>`, and the `symbol` column in `definitions.csv` and `settlements.csv`, is
+  a unique name: the root, the month code and the four-digit expiration year, such as `ESZ2018`. CME reuses a raw
+  symbol once it is a decade old (`ESZ8` is the December 2018 and the December 2028 contract), and a definition fetch
+  from 2018 can hold both, so the exchange's `raw_symbol` (kept in the `raw_symbol` column and in each contract's
+  manifest) is not a key. A contract is identified by its `instrument_id`, and each bar goes to the contract of its
+  bar's `instrument_id`. Names from before this change (`ESZ5`) are gone: rebuild an old dataset with `--convert-only`
+  (see "Failure and rerun"), which needs no download. `futuresrun.js`, `cmecontinuous.js` and `cmerolls.js` read the
+  name through `parseSymbol`, which accepts a one-, two- or four-digit year.
+- The converter refuses a definition set when one `instrument_id` has two expirations, when a raw symbol does not agree
+  with its root, month code and expiration year, or when two instrument ids get the same name (one raw symbol and one
+  expiration year, a real ambiguity). The message names both ids, their raw symbols and expirations.
 
 - One bars file per outright contract. Spreads are dropped using `instrument_class`: only `F` (future) is kept; `S`
   (future spread) and everything else is left out. Their bar rows are counted in `summary.dropped_bar_rows`.

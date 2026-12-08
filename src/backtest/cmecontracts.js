@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const SYMBOL_PATTERN = /^(ES|NQ|GC)([FGHJKMNQUVXZ])(\d{1,2})$/;
+const SYMBOL_PATTERN = /^(ES|NQ|GC)([FGHJKMNQUVXZ])(\d{4}|\d{1,2})$/;
 const MONTH_CODES = Object.freeze({F: 1, G: 2, H: 3, J: 4, K: 5, M: 6, N: 7, Q: 8, U: 9, V: 10, X: 11, Z: 12});
 
 const SPEC_PAGES = Object.freeze({

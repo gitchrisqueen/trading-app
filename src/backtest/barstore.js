@@ -22,7 +22,7 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 // CME futures marks (issue #442). See docs/futures-read-guard.md, "How a futures manifest is recognised".
 const FUTURES_DATASET_PREFIX = 'cme-futures';
 const FUTURES_ROOTS = ['ES', 'NQ', 'GC'];
-const FUTURES_SYMBOL = /^(ES|NQ|GC)[FGHJKMNQUVXZ]\d{1,2}$/;
+const FUTURES_SYMBOL = /^(ES|NQ|GC)[FGHJKMNQUVXZ](\d{4}|\d{1,2})$/;
 
 class BarStoreError extends Error {
     constructor(code, message) {
