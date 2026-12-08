@@ -411,6 +411,7 @@ class SimBroker extends iDataConnector {
             _placedAfter: this._lastBar.has(instrument) ? this._lastBar.get(instrument).time : null,
             _barsSeen: 0,
             _sameBarLeg: null,
+            _legEntry: null,
             _seq: this._orderSeq,
         };
         if (kind.type !== 'market') {
@@ -748,15 +749,16 @@ class SimBroker extends iDataConnector {
         const tick = cfg.tickSize;
         const slip = this.slippageTicks * tick;
         const buy = o.direction === 'buy';
-        const ev = (p, price, liquidity) => ({
-            order: o, pos: p, price: price, liquidity: liquidity, rank: this._rank(o), seq: o._seq
+        // `ref` is the market price at the fill, without slippage: where a leg placed for this fill starts (#197)
+        const ev = (p, price, liquidity, ref = price) => ({
+            order: o, pos: p, price: price, liquidity: liquidity, rank: this._rank(o), seq: o._seq, ref: ref
         });
 
         if (o.order_type === 'market') {
             if (legPass || pos > 0) {
                 return null;
             }
-            return ev(0, buy ? bar.open + slip : bar.open - slip, 'taker');
+            return ev(0, buy ? bar.open + slip : bar.open - slip, 'taker', bar.open);
         }
 
         if (o.order_type === 'limit') {
@@ -772,7 +774,7 @@ class SimBroker extends iDataConnector {
                 if (o._barsSeen === 0 && o._marketable) {
                     // Marketable on arrival (the last close was at or through the limit): it takes liquidity at
                     // the open plus slippage, never worse than its limit
-                    return ev(0, buy ? Math.min(L, bar.open + slip) : Math.max(L, bar.open - slip), 'taker');
+                    return ev(0, buy ? Math.min(L, bar.open + slip) : Math.max(L, bar.open - slip), 'taker', bar.open);
                 }
                 // A resting order fills at its own price when the market gaps through it
                 return ev(0, this.restingGapFill === 'open' ? bar.open : L, 'maker');
@@ -788,13 +790,21 @@ class SimBroker extends iDataConnector {
         const S = o.stop_price;
         if (!legPass && pos === 0 && (buy ? bar.open >= S : bar.open <= S)) {
             const worse = buy ? Math.max(S, bar.open) : Math.min(S, bar.open);
-            return ev(0, buy ? worse + slip : worse - slip, 'taker');
+            return ev(0, buy ? worse + slip : worse - slip, 'taker', worse);
+        }
+        const leg = legPass ? o._legEntry : null;
+        if (leg && (buy ? leg.ref >= S : leg.ref <= S)) {
+            // A protective stop placed for an entry that filled on this bar, already at or through the price that
+            // entry filled at (issue #197): it triggers at once and fills at the worse of the stop and that price,
+            // never at the stop price beyond the market, which would book the gap as profit
+            const worse = buy ? Math.max(S, leg.ref) : Math.min(S, leg.ref);
+            return ev(Math.max(leg.pos, pos), buy ? worse + slip : worse - slip, 'taker', worse);
         }
         const reach = this._reach(path, bar, S, buy ? 'up' : 'down', pos);
         if (reach === null) {
             return null;
         }
-        return ev(reach, buy ? S + slip : S - slip, 'taker');
+        return ev(reach, buy ? S + slip : S - slip, 'taker', S);
     }
 
     /** Intra-bar path for 'ohlc_path': open-low-high-close for an up bar, open-high-low-close for a down bar. */
@@ -880,7 +890,7 @@ class SimBroker extends iDataConnector {
         fill.currency = cfg.settlementCurrency;
 
         if (!o.reduce_only) {
-            this._entryFills.get(instrument).set(splitLabel(o.label).uid, {pos: ev.pos});
+            this._entryFills.get(instrument).set(splitLabel(o.label).uid, {pos: ev.pos, ref: ev.ref});
         }
 
         // Resting reduce-only limits shrink with the position, and are cancelled when it is gone
@@ -991,9 +1001,14 @@ class SimBroker extends iDataConnector {
             }
             const start = Math.min(...legs.map(o => o._sameBarLeg.pos));
             for (const o of legs) {
+                // The entry fill the leg was placed for, read by the leg's own check in this pass only
+                o._legEntry = o._sameBarLeg;
                 o._sameBarLeg = null;
             }
             fills.push(...this._runPass(bar, instrument, legs, start, true));
+            for (const o of legs) {
+                o._legEntry = null;
+            }
         }
         return fills;
     }
