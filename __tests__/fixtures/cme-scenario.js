@@ -40,20 +40,24 @@ function closeBar(date, price, volume) {
 
 /**
  * Write the dataset into `outDir` (must not exist or be empty) and return what a test needs. `skipDates` leaves
- * those trade dates without a bar (a data gap).
+ * those trade dates without a bar (a data gap). `start` (epoch ms) starts the bars earlier than 5 days before the
+ * scenario's warm-up; from before 2023-09-06 ESU3 is held first and rolls into ESZ3 by volume on that date, at the
+ * same price (a gap of 0).
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
-function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = []} = {}) {
+function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
-    const bars = {ESZ3: [], ESH4: []};
-    // From 5 days before the warm-up start to the trade date before the scenario's
-    for (let ms = Date.UTC(2023, 0, 1) + Math.floor((need - 5 * DAY - Date.UTC(2023, 0, 1)) / DAY) * DAY;
+    const bars = {ESU3: [], ESZ3: [], ESH4: []};
+    const first = start === undefined ? need - 5 * DAY : start;
+    // From the start to the trade date before the scenario's
+    for (let ms = Date.UTC(2023, 0, 1) + Math.floor((first - Date.UTC(2023, 0, 1)) / DAY) * DAY;
         ms < Date.UTC(2024, 0, 10); ms += DAY) {
         const date = isoDate(ms);
         const dow = new Date(ms).getUTCDay();
         if (dow === 0 || dow === 6 || holidays.has(date) || skipDates.includes(date)) continue;
+        if (date < '2023-09-15') bars.ESU3.push(closeBar(date, 100, date >= '2023-09-06' ? 5 : 15));
         if (date < '2023-12-15') bars.ESZ3.push(closeBar(date, 100, 10));
         bars.ESH4.push(closeBar(date, 100 + BASIS, date >= ROLL_DECISION ? 20 : 1));
     }
@@ -63,7 +67,8 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = []} = {}
         root: symbol.slice(0, 2), expirationMs: EXPIRY[symbol], tickSize: '0.25',
         pointValue: symbol.startsWith('NQ') ? '20' : '50', unitOfMeasure: 'IPNT',
         currency: 'USD'}]));
-    const store = new Map(Object.entries(bars).map(([symbol, list]) => [symbol, {rows: list.map(row),
+    const store = new Map(Object.entries(bars).filter(([, list]) => list.length).map(([symbol, list]) => [symbol,
+        {rows: list.map(row),
         fromMs: list[0].time, toMs: list[list.length - 1].time}]));
     writeDataset({outDir, defs, bars: store, settlements: [], source: 'synthetic fixture (tests only)'});
     return {dataset: outDir, scenario: s, need, from: new Date(s.replayFrom).toISOString(),

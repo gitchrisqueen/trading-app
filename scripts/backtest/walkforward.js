@@ -23,6 +23,7 @@ const run = require('./run');
 const HistoricalDataConnector = require('../../src/backtest/historicalconnector');
 const {warmupStart} = require('../../src/backtest/runner');
 const wf = require('../../src/backtest/walkforward');
+const futuresRun = require('../../src/backtest/futuresrun');
 
 function usage() {
     return 'Usage: npm run backtest:walkforward -- <config.json> [--out <dir>] [--id <name>] [--writer <name>] ' +
@@ -75,7 +76,10 @@ function preflight(config, folds) {
         const first = windowConfig(config, candidate, {from: folds[0].train_from, to: folds[0].train_to});
         const venue = HistoricalDataConnector.VENUES[first.venue];
         const need = warmupStart(Date.parse(first.from), first.timeframes, venue);
-        const have = dataStartMs(first.data.manifest);
+        // A futures run loads from four days before the warm-up start (futuresrun.js WARMUP_MARGIN_MS)
+        const have = first.cmeFutures ? futuresRun.dataStartMs({dataset: first.cmeFutures.dataset,
+            root: first.cmeFutures.root, before: futuresRun.loadRange(need).loadFrom}) :
+            dataStartMs(first.data.manifest);
         if (have === null || have > need) {
             throw new Error(`The data starts at ${have === null ? 'nowhere' : new Date(have).toISOString()}, but ` +
                 `candidate ${candidate.id}'s first training window needs 1-minute bars from ` +
@@ -99,9 +103,12 @@ function makeWindowRunner(config, {runsDir, trial, log, runFromConfig, generateR
                 trial: Object.assign({}, trial, {family: config.family, purpose: req.purpose})});
             const {trades, unfilled} = generateReport(dir);
             const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+            // A futures run has no funding to model (null: no funding warning), and names its dataset
+            const futures = manifest.config.cmeFutures !== undefined;
             const result = {trades: trades, unfilled: unfilled.length, run_id: req.run_id,
                 trial_id: manifest.trial ? manifest.trial.trial_id : null,
-                funding_modelled: manifest.summary.account.funding_modelled};
+                funding_modelled: futures ? null : manifest.summary.account.funding_modelled,
+                ...(futures ? {dataset_sha256: manifest.data.manifest_sha256} : {})};
             onWindow({status: 'done', fold: req.fold, role: req.role, candidate: req.candidate.id,
                 run_id: req.run_id, trial_id: result.trial_id});
             return result;

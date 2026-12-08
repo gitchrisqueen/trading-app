@@ -71,7 +71,11 @@ candidate lists and grids accept only these overrides:
   `timeStopBars`, `partialTarget`.
 - The `ota` score mode's parameters: `otaLimitMinScore`, `otaConfirmMinScore`, `otaTimeMaxBars`, `otaProfitFullR`,
   `otaProfitPartR`, `otaStackGapFraction`. A candidate sets them only together with `scoreMode: 'ota'` (in the candidate
-  or in `base`); the run command refuses them otherwise.
+  or in `base`); a candidate that sets one on any other score mode is refused when the config loads, before any fold
+  runs (issue #458).
+- A `base` with `cmeFutures` (a CME futures root, [futures-run.md](futures-run.md)) needs no `data`; its folds start at
+  00:00 UTC on the first of a month (venue `cme`), its `to` may not pass 2025-12-01 (the futures holdout), and
+  `metrics.json` adds `futures`: the root, the instrument and the dataset manifest sha256 every window read.
 
 The walk-forward sets `from`, `to`, `family` and `purpose` for each run. The shared `base` sets the market and data
 (`data`, `datedFutures`, `cmeFutures`, `instrument`, `instrumentSpec`, `venue`, `marketSetup`), costs and funding (`broker`, `fundingHistory`), and

@@ -166,6 +166,23 @@ function contractsFor({dataset, root, from, to}) {
 }
 
 /**
+ * The first 1-minute bar time of the root's held-cycle contracts still trading at `before`, from their manifests
+ * (each checked against the dataset manifest; no bars read). The walk-forward checks its warm-up with it.
+ * @returns {?number} epoch ms, or null when no such contract lists a bar
+ */
+function dataStartMs({dataset, root, before}) {
+    const {top, contracts} = contractsFor({dataset, root, from: before, to: FUTURES_BOUNDARY_MS});
+    let first = null;
+    for (const c of contracts) {
+        const manifest = JSON.parse(checkedFile(dataset, top, c.rel).toString('utf8'));
+        for (const entry of Object.values(manifest.files || {})) {
+            if (Number.isFinite(entry.from_ms) && (first === null || entry.from_ms < first)) first = entry.from_ms;
+        }
+    }
+    return first;
+}
+
+/**
  * What a range reads: the dataset manifest's sha256 and the sha256 of definitions.csv and of each contract manifest
  * (each checked against the dataset manifest). Reads manifests only, no bars.
  */
@@ -416,4 +433,4 @@ function summarise(connector) {
 
 module.exports = {ROOTS, CYCLES, PREREGISTERED_COSTS, PREREGISTERED_EQUITY_USD, WARMUP_MARGIN_MS, FuturesRunError,
     FuturesBroker, FuturesConnector, instrumentOf, runSpec, firstNoticeDate, provenance, loadSeries, loadRange,
-    prepare, rawBars, summarise, rollOpens};
+    prepare, rawBars, summarise, rollOpens, dataStartMs};
