@@ -705,6 +705,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Roll anchor check against definitions and last bar dates (issue #499). Measured 99.3 / 100 / 96.9 / 100.
+        "**/src/backtest/cmerollcheck.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 96,
+            "lines": 99
+        },
         "**/src/backtest/cmerolls.js": {
             "statements": 99,
             "branches": 96,
