@@ -379,7 +379,8 @@ function readWalkForwardCell(wfDir, costs2xDir, options) {
         const {bars, rolls} = baselines.loadRunBars({config, manifest: own.raw.manifest,
             window: {from_ms: win.from_ms, to_ms: win.to_ms}, loadHistory: options.loadHistory});
         foldInputs.push({fold: win.fold, bars, rolls, settings: baselines.costSettings(config), trades: scored,
-            trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256});
+            trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256,
+            starting_equity: config.startingEquity});
     }
     return {id, wf, rows, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks};
 }
