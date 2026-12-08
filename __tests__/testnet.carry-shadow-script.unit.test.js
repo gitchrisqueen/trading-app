@@ -373,6 +373,16 @@ describe('--orders (issue #406)', () => {
         expect(r.lines[r.lines.length - 1]).toMatchObject({kind: 'status', outcome: 'filled'});
     });
 
+    test('a partial fill one contract short is still completed, with one 10 USD order', async () => {
+        const r = await orders({ex: {fill: (amount, n) => (n === 1 ? amount - 10 : amount)}});
+        expect(r.sent.map(o => [o.label, o.amount])).toEqual([['carry-shadow|rebalance', '100020'],
+            ['carry-shadow|complete', '10']]);
+        expect(r.book.position).toBe(-100020);
+        // That completion also short: no third order
+        const short = await orders({ex: {fill: (amount, n) => (n === 1 ? amount - 10 : 0)}});
+        expect(short.sent).toHaveLength(2);
+    });
+
     test('a completion that also fills short is not followed by a third order: off target, an ALERT', async () => {
         const r = await orders({ex: {fill: (amount) => amount / 2 - (amount / 2) % 10}});
         expect(r.sent).toHaveLength(2);

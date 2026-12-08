@@ -74,10 +74,13 @@ in-memory `getRejections()` list is unchanged.
   is incomplete from that point. A run with no ALERT line and no order calls has an empty file.
 - **Size and rotation.** The file only grows; there is no built-in rotation or size cap. Rotate it only while the bot
   is stopped (move the file away; the next start creates a new one). A full disk makes every write fail with an ALERT
-  line; trading goes on.
+  line; trading goes on. **Not the carry shadow's log** (`CARRY_SHADOW_LOG`): the shadow reconciles against it and uses
+  it to decide once a day, so never move it while the account holds a position; copy it to archive it
+  ([carry-shadow.md](carry-shadow.md), "The order log").
 - **Reading.** Parse line by line. A process killed in the middle of a write can leave a last line that is not
   complete JSON; skip it. `readOrderLog(file)` in `src/orderlog.js` does this and prints one ALERT for each line it
   skips; `endPartialLine()` ends such a line at start, so the next line starts on its own.
 - **Turning it off (rollback).** Unset `ORDER_LOG_FILE` and restart. Nothing else changes: no other code path reads
-  the file (the carry shadow reads only its own log, at `CARRY_SHADOW_LOG`), and there is nothing to migrate.
-  Reverting the change removes the variable's effect the same way.
+  the file, and there is nothing to migrate. Reverting the change removes the variable's effect the same way. This
+  does not apply to the carry shadow, which does not read `ORDER_LOG_FILE` and needs its log at `CARRY_SHADOW_LOG`;
+  its stop and rollback steps are in [carry-shadow.md](carry-shadow.md).

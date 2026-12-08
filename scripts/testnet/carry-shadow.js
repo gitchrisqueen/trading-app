@@ -248,7 +248,8 @@ async function rebalance(d, ctx) {
     const target = d.target_position;
     const first = await sendOrder(ctx, {from: d.current_position, to: target, label: LABELS.rebalance});
     let pos = await readPosition(ctx);
-    if (pos !== null && first.partial && Math.abs(target - pos) > TOLERANCE_USD) {
+    // Any residual of a partly filled order is completed, even one contract: positions are whole contracts
+    if (pos !== null && first.partial && pos !== target) {
         await sendOrder(ctx, {from: pos, to: target, label: LABELS.complete});
         pos = await readPosition(ctx);
     }
