@@ -254,8 +254,8 @@ exists (#473); [eval-futures-score.md](eval-futures-score.md) says the same.
 On a generated random-walk ES dataset of 2,427,480 held 1-minute bars (2018-12-01 to 2025-12-01), on a loaded
 shared host: loading the series took 23.9 s without the setups and 39.8 s with them (1,759 records; the setups add about
 400 MB of live heap, peak resident memory 1.67 GB either way). A replay of 345,060 bars (one year) took 127 s and
-660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota` run, give it a
-wall-clock limit; Node's default heap limit is enough for a 12-month window but not tested for more.
+660 MB. The six-year replay did not finish in 50 minutes. Real data will differ. When a timer starts an `ota`
+run, give it a wall-clock limit; Node's default heap limit is enough for a 12-month window but not tested for more.
 
 ### When the gap handler fails
 
