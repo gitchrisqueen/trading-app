@@ -497,6 +497,23 @@ describe('futures read guard', () => {
       expect(lines(evalDir)).toHaveLength(2);
     });
 
+    test('a cause line may pin a record hash (issue #524); a malformed pin is refused and breaks the chain', () => {
+      const { docPath, evalDir } = setup(GOOD);
+      const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
+      const pin = 'ab'.repeat(32);
+      const req = { approvalId: ID, attempt: 'fsd-holdout-a2', cause: 'x', recordSha256: pin };
+      const line = guard.logRerunCause(req, opts);
+      expect(line.record_sha256).toBe(pin);
+      expect(guard.checkFuturesLog({ evalDir })).toMatchObject({ ok: true, count: 1 });
+      for (const bad of ['ab', 'AB'.repeat(32), 7, null]) {
+        const badReq = { ...req, recordSha256: bad };
+        expect(code(() => guard.logRerunCause(badReq, opts))).toBe('BAD_CAUSE');
+      }
+      const good = JSON.parse(lines(evalDir)[0]);
+      fs.writeFileSync(logFile(evalDir), `${JSON.stringify({ ...good, record_sha256: 'nope' })}\n`);
+      expect(guard.checkFuturesLog({ evalDir }).ok).toBe(false);
+    });
+
     test('a malformed cause line breaks the chain', () => {
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };

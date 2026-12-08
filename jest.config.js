@@ -764,6 +764,13 @@ module.exports = {
             "functions": 96,
             "lines": 99
         },
+        // Roll-gap report of the CME continuous series (issue #539). Measured 100 / 100 / 100 / 100.
+        "**/src/backtest/cmerollgap.js": {
+            "statements": 99,
+            "branches": 99,
+            "functions": 99,
+            "lines": 99
+        },
         "**/src/backtest/cmerolls.js": {
             "statements": 99,
             "branches": 96,

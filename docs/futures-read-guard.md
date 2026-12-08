@@ -81,7 +81,9 @@ Each line is JSON: `seq` (1, 2, ...), `time` (ISO, when the read was allowed), `
 `null` for an open end), `boundary`, `commit` (the 40-character HEAD of the code) and `prev` (the sha256 of the line
 before it, 64 zeros for the first). A re-run cause line of the holdout command (issue #441, `logRerunCause`) also has
 `event: "rerun-cause"`, `attempt` (the attempt it opens) and `cause` (one line, at most 500 characters), and `from` and
-`to` are `null`: it records why a re-run happens, not a read. A line with any other `event`, or a cause line that
+`to` are `null`: it records why a re-run happens, not a read. It may also carry `record_sha256` (64 lowercase hex
+digits, issue #524): the sha256 of a file the line pins into the chain. The holdout command pins the first attempt's
+record there. A line with any other `event`, or a cause line that
 breaks these rules, does not verify. The chain is the same as the BTC log's (`eval/holdout-access.jsonl`), and the id
 cap is the same 64 characters. Unlike the BTC log, an approval id is not spent by a read: the freeze block, not the
 log, says which ids exist, and one id may appear on many lines.

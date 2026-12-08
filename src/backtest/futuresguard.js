@@ -55,6 +55,7 @@ const FREEZE_COMMIT_LINE = /^- Futures frozen commit: `?[0-9a-f]{40}`?$/;
 /** A re-run cause line (issue #441): the attempt it opens and one line of text. */
 const ATTEMPT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CAUSE_MAX_LENGTH = 500;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 const validCause = (cause) =>
   typeof cause === 'string' && cause.trim() !== '' && cause.length <= CAUSE_MAX_LENGTH && !/[\r\n]/.test(cause);
 
@@ -157,6 +158,7 @@ function validEvent(entry) {
     typeof entry.attempt === 'string' &&
     ATTEMPT_ID.test(entry.attempt) &&
     validCause(entry.cause) &&
+    (entry.record_sha256 === undefined || SHA256_HEX.test(entry.record_sha256)) &&
     entry.from === null &&
     entry.to === null
   );
@@ -304,10 +306,11 @@ function appendLine(fields, options) {
         throw new FuturesGuardError('LOG_BROKEN', `The futures access log does not verify: ${check.error}`);
       }
       const now = options.now === undefined || options.now === null ? Date.now() : boundMs(options.now, 'now');
-      const { event, attempt, cause, approvalId, from, to } = fields;
+      const { event, attempt, cause, recordSha256, approvalId, from, to } = fields;
       const record = Object.assign(
         { seq: check.count + 1, time: toIso(now) },
         event === undefined ? {} : { event, attempt, cause },
+        recordSha256 === undefined ? {} : { record_sha256: recordSha256 },
         { approvalId, from, to, boundary: toIso(FUTURES_BOUNDARY_MS), commit: resolveCommit(options.commitSha) },
         { prev: check.head }
       );
@@ -385,9 +388,10 @@ async function withFuturesHoldoutRead(request = {}, rawOptions = {}, work) {
  * Append the cause of a re-run (issue #441, the ruling of 2026-12-08): one line with `event: 'rerun-cause'`, the
  * attempt it opens, the cause (one line, at most 500 characters), the approval id and no range. The id must be listed
  * in the freeze block. Whether a re-run is allowed at all is futuresholdout.js's decision, not this function's.
- * Returns the record.
+ * `recordSha256` (optional, 64 hex digits) is the sha256 of a file the line pins into the chain; the holdout command
+ * passes the first attempt's record, so a later edit of that record no longer matches. Returns the record.
  */
-function logRerunCause({ approvalId, attempt, cause } = {}, rawOptions = {}) {
+function logRerunCause({ approvalId, attempt, cause, recordSha256 } = {}, rawOptions = {}) {
   const options = testOptions(rawOptions);
   if (typeof approvalId !== 'string' || approvalId === '' || approvalId.length > ID_MAX_LENGTH) {
     throw new FuturesGuardError('BAD_APPROVAL', 'The approval id is not a valid id');
@@ -396,12 +400,15 @@ function logRerunCause({ approvalId, attempt, cause } = {}, rawOptions = {}) {
     const why = `A re-run cause names its attempt and is one line of 1 to ${CAUSE_MAX_LENGTH} characters`;
     throw new FuturesGuardError('BAD_CAUSE', why);
   }
+  if (recordSha256 !== undefined && !(typeof recordSha256 === 'string' && SHA256_HEX.test(recordSha256))) {
+    throw new FuturesGuardError('BAD_CAUSE', 'The pinned record hash is not 64 hex digits');
+  }
   const freeze = loadFuturesFreeze(options.docPath);
   if (freeze.status !== 'ok') throw new FuturesGuardError('FREEZE_UNREADY', `${freeze.message}. ${WHERE_TO_LOOK}`);
   if (!freeze.ids.includes(approvalId)) {
     throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
   }
-  return appendLine({ event: 'rerun-cause', attempt, cause, approvalId, from: null, to: null }, options);
+  return appendLine({ event: 'rerun-cause', attempt, cause, recordSha256, approvalId, from: null, to: null }, options);
 }
 
 /**
