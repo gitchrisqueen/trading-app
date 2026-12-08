@@ -222,9 +222,18 @@ the first real batch run should be one small `ohlcv-1m` year with `--price-only`
   bar's `instrument_id`. Names from before this change (`ESZ5`) are gone: rebuild an old dataset with `--convert-only`
   (see "Failure and rerun"), which needs no download. `futuresrun.js`, `cmecontinuous.js` and `cmerolls.js` read the
   name through `parseSymbol`, which accepts a one-, two- or four-digit year.
-- The converter refuses a definition set when one `instrument_id` has two expirations, when a raw symbol does not agree
-  with its root, month code and expiration year, or when two instrument ids get the same name (one raw symbol and one
-  expiration year, a real ambiguity). The message names both ids, their raw symbols and expirations.
+- The converter refuses a definition set when a raw symbol does not agree with its root, month code and expiration
+  year, or when two instrument ids get the same name (one raw symbol and one expiration year, a real ambiguity). The
+  message names both ids, their raw symbols and expirations.
+- **A moved expiration (issue #478).** CME can move one contract's expiration (GC November 2021, `GCX1`, went from
+  18:30 to 17:30 UTC on 2021-11-26, the early close after Thanksgiving). When one `instrument_id` has definition
+  records with different expirations, the record with the latest `ts_recv` wins, whatever the file order. Each change
+  is printed during conversion (`expiration change: ...`) and listed in the top-level manifest under
+  `expiration_changes`: `instrument_id`, `contract`, `old_expiration`, `new_expiration` and `changed_at` (the `ts_recv`
+  of the first record with the new expiration). The converter still refuses expirations it cannot order (no `ts_recv`
+  column, a shared `ts_recv`, or a flip back to an earlier value) and any change of raw symbol, asset, class, tick
+  size, unit of measure quantity, unit or currency in one instrument id: those would mean the data is not what the
+  code assumes.
 
 - One bars file per outright contract. Spreads are dropped using `instrument_class`: only `F` (future) is kept; `S`
   (future spread) and everything else is left out. Their bar rows are counted in `summary.dropped_bar_rows`.

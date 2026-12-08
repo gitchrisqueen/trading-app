@@ -435,6 +435,37 @@ describe('recovery and warnings', () => {
     expect(defs).toContain('ESZ2028,11,ES,');
   });
 
+  test('a moved expiration: the latest definition wins, one log line and manifest entry (#478)', async () => {
+    const { dataRoot, out } = setup();
+    const fetchImpl = jest.fn(async (url, init) => {
+      const res = await mockFetch(() => 1)(url, init);
+      if (!String(url).includes('get_range')) return res;
+      const form = new URLSearchParams(String(init.body));
+      if (form.get('schema') !== 'definition') return res;
+      const head = 'ts_recv,raw_symbol,instrument_id,asset,instrument_class,expiration,min_price_increment,' +
+        'unit_of_measure_qty,unit_of_measure,currency';
+      const row = (t, h) =>
+        `${t},ESZ8,10,ES,F,${Date.UTC(2018, 11, 21, h, 30) * 1000000},${px(0.25)},${px(50)},USD,USD`;
+      const text = [head, row('2000000000', 13), row('1000000000', 14)].join('\n');
+      return { ok: true, status: 200, body: Readable.toWeb(Readable.from([Buffer.from(text)])) };
+    });
+    const client = fetchScript.createClient({ apiKey: KEY, fetchImpl });
+    const lines = [];
+    const deps = { client, apiKey: KEY, now: NOW, dataRoot, log: (m) => lines.push(m) };
+    const run = await fetchScript.run(base({ out, roots: 'ES' }), deps);
+    expect(run.manifest.expiration_changes).toEqual([{
+      instrument_id: '10',
+      contract: 'ESZ2018',
+      old_expiration: '2018-12-21T14:30:00.000Z',
+      new_expiration: '2018-12-21T13:30:00.000Z',
+      changed_at: '1970-01-01T00:00:02.000Z',
+    }]);
+    const noted = lines.filter((l) => l.startsWith('expiration change:'));
+    expect(noted).toEqual([expect.stringContaining('ESZ2018 (id 10) 2018-12-21T14:30:00.000Z to 2018-12-21T13:30')]);
+    const defsCsv = fs.readFileSync(path.join(out, 'definitions.csv'), 'utf8');
+    expect(defsCsv).toContain(`,${Date.UTC(2018, 11, 21, 13, 30)},`);
+  });
+
   test('--convert-only refuses a missing or incomplete raw folder, a used output and --price-only', async () => {
     const { dataRoot, out } = setup();
     const opts = { ...base({ out, roots: 'ES' }), convertOnly: true };
