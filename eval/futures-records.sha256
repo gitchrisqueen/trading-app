@@ -1,3 +1,6 @@
 # T28 futures records: salted sha256 only, no value (docs/futures-holdout.md, "Where the T28 records live")
-store-head e28ff5ad92c5d47ff7a10f40171ff5ef5cdf22aa
+store-head 78913208a1eef3de9f26034dc03f76c8fa9400d1
 7395e3d08c8dc13ce270dee3045f5f56a1d1501cdbdf7fc9bd308925d775efb3  calendar-overlay.json
+a7ed5b7ac4bd7346317b920037bd925199c8e3fab7927e7f4fb169f9744c5048  eval/trials/fsd-es-daily.jsonl
+108648dd7e164b6202739df91ae15842cc7b2a6a08fc54de77c0337bb14575e9  fsd-logs/
+398db3a06e7296e6747d8f2d6ebeb68a9c9fafd9c6a960375a6b22a39145dce1  walkforward/
