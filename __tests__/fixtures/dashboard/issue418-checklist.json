@@ -40,6 +40,7 @@
   "- [x] Private records store: every data-derived T28 record lives outside the public repo; the public repo commits only their sha256 hashes; the gate and the holdout command read `--records-dir` (rulings 292, 293; freeze prerequisite) (#572, PR #576 merged 08408e1)",
   "- [ ] Synthetic CME set that trades, to time the six-cell score plus the holdout against the 3 h rule (freeze prerequisite)",
   "- [x] CME calendar: close times cite CME notices; unsourced entries move to a private calendar overlay, checked by hash (coordinator ruling under 269 and 293; freeze prerequisite) (#571, PR #578 merged ce65453)",
+  "- [x] #580: back up the private records store after each store commit, with a sha256 check (ruling 297; freeze prerequisite) (PR #581 merged 87e61b5)",
   "- [ ] Amendment PR to `docs/go-no-go/preregistration-futures.md`: every ruled change since PR #448, cited (before the freeze PR)",
   "- [ ] #420 freeze PR (after everything above)",
   "- [x] #529: the gate recomputes pooled, A8 and trial_code from the ledger at HEAD and refuses on any difference. **This is a freeze prerequisite** (coordinator, 2026-12-08): the holdout runs on the one frozen commit, with no second commit and no pre-registration change. (closed, completed)",

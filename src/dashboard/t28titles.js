@@ -67,6 +67,7 @@ const T28_LABELS = Object.freeze([
     ['Synthetic CME set that trades, to time the six-cell score plus the holdout against the 3 h rule',
         'Time the scoring on made-up data that trades'],
     ['CME calendar', 'Source every market closing time'],
+    ['#580', 'Back up the private records after every change'],
     ['Amendment PR to docs/go-no-go/preregistration-futures.md', 'Write every rule change into the test plan'],
     ['#420 freeze PR', 'Lock the test plan'],
     ['#529', 'Make the final check recompute the scores'],
