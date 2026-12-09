@@ -17,17 +17,21 @@ const path = require('path');
 const synthetic = require('../src/backtest/syntheticfutures');
 const generator = require('../scripts/backtest/synthetic-futures');
 const cmd = require('../scripts/backtest/walkforward');
+const {writeSyntheticOverlay, syntheticStore} = require('./fixtures/calendar-overlay');
 
 const CLEAN_GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
 const WINDOW = {start: Date.UTC(2018, 11, 1), end: Date.UTC(2018, 11, 12)};
 let dir;
+let store;
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-futures-'));
+    store = syntheticStore();
 });
 
 afterAll(() => {
     fs.rmSync(dir, {recursive: true, force: true});
+    fs.rmSync(store, {recursive: true, force: true});
 });
 
 /** One hash over the definitions and every bar row, in the order the set holds them. */
@@ -168,6 +172,7 @@ describe('a short walk-forward on the synthetic set trades', () => {
     async function walkForward(root, {timeframes, from, to, trainMonths, testMonths, end}) {
         const dataset = path.join(dir, `wf-${root}-${timeframes}`);
         synthetic.writeSyntheticSet(dataset, {root, end});
+        writeSyntheticOverlay(dataset);
         const file = path.join(dir, `wf-${root}-${timeframes}.json`);
         fs.writeFileSync(file, JSON.stringify({family: `timing-${root.toLowerCase()}`, purpose: 'synthetic set test',
             base: {cmeFutures: {dataset, root, feePerSideUsd: 2.3}, timeframes, marketSetup: 'spec',
@@ -179,10 +184,10 @@ describe('a short walk-forward on the synthetic set trades', () => {
                     slippageTicks: 2}},
             from, to, mode: 'rolling', trainMonths, testMonths, selection: 'profit_score', minTrainTrades: 1,
             minTrainExpectancyR: -1000, maxCandidates: 1, grid: {stopBufferAtr: [0.1]}}));
-        const out = path.join(dir, `wf-out-${root}-${timeframes}`);
+        const out = path.join(store, `wf-out-${root}-${timeframes}`);
         const muted = ['log', 'info', 'warn', 'error'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         try {
-            await cmd.main([file, '--out', out, '--id', 'x', '--quiet'], {print: () => {},
+            await cmd.main([file, '--out', out, '--id', 'x', '--quiet', '--records-dir', store], {print: () => {},
                 trial: {trialsDir: path.join(dir, `trials-${root}-${timeframes}`), git: CLEAN_GIT, writer: 'w'}});
         } finally {
             muted.forEach((m) => m.mockRestore());
