@@ -25,8 +25,8 @@ For detailed documentation on the trading strategy and how to configure the bot,
 
 1. **Clone the repository**:
     ```sh
-    git clone https://github.com/yourusername/trading-bot.git
-    cd trading-bot
+    git clone https://github.com/gitchrisqueen/trading-app.git
+    cd trading-app
     ```
 
 2. **Build the Docker image**:
@@ -39,14 +39,22 @@ For detailed documentation on the trading strategy and how to configure the bot,
     docker run -d --name trading-bot-container trading-bot
     ```
 
-### Running Shell Scripts
+### Shell scripts (legacy deployment helpers)
 
-The project includes several shell scripts located in the `shell_scripts` directory. These scripts are used for various tasks such as data fetching, backtesting, and more.
+The `shell_scripts` directory holds Bash helpers from the earlier Docker deployment on AWS servers. They are not used
+by the current paper and testnet tests. Run them with Bash from the repository root, for example
+`bash shell_scripts/taillAllContainers.sh`. The ones that read settings take them from a `.env` file in the
+repository root.
 
-To run a script, use the following command:
-```sh
-node shell_scripts/<script_name>.js
-```
+- `start_tradingapp.sh`: asks whether to build and push the Docker image, which deployment to start (Intra-Day,
+  Hourly or Daily) and whether it trades on the test or the live exchange, then starts that container on its server
+  over SSH. Live trading uses real money; it is the repository owner's decision and is off.
+- `loginAWS.sh`: asks which server, then opens an SSH session on it, optionally following the TradingApp container
+  logs.
+- `restart-docker-containers.sh`: restarts every Docker container whose name contains `TradingApp` (run on the
+  server).
+- `taillAllContainers.sh`: follows the logs of every running TradingApp container, each line prefixed with its name.
+- `awsScript.sh`: on a server, pulls the latest image, starts it as `tradingapp` and follows its logs.
 
 ### Installation
 
