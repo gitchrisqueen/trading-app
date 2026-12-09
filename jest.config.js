@@ -342,6 +342,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The backup of the private records store (issue #580): measured 99.18 / 94.91 / 100 / 100.
+        "**/src/backtest/recordsbackup.js": {
+            "statements": 98,
+            "branches": 92,
+            "functions": 100,
+            "lines": 99
+        },
         // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
         "**/src/backtest/futuresholdout.js": {
             "statements": 98,
