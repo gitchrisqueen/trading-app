@@ -140,9 +140,15 @@ drawdown, B2 is computed from the training trials, and every other criterion can
 status is `fail` and the command exits 1, not 2: zero trades is a result, not an input error. The holdout gate's
 recompute (#529) runs this same code, so it gets the same record from the same inputs.
 
-A cell with no test run names no dataset manifest (`inputs.<cell>.dataset_manifest_sha256` is empty), so the record's
-`provenance.dataset_manifest_sha256` is null whenever a cell was all flat (see `dataset_manifest_note`), and the holdout
-gate's manifest check refuses that record. That check is unchanged; issue #600 holds the options.
+A cell with no test run (every fold flat) names its dataset manifest from its own training trials: the
+`data.manifest_sha256` each of them recorded in the ledger (issue #600). All of them must name one value, so
+`inputs.<cell>.dataset_manifest_sha256` holds that one hash and the record's `provenance.dataset_manifest_sha256` is
+the single dataset hash when every cell names the same one. Two refusals, each exit 2 with nothing written:
+`FLAT_MANIFEST_MISMATCH` (the training trials name more than one manifest) and `FLAT_MANIFEST_MISSING` (a training
+trial records none, for example an amended trial, or the cell has no training trial). A cell that traded keeps its
+test runs' manifests as its source; its training trials are not cross-checked against them. The holdout gate's check
+is unchanged: it still needs `provenance.dataset_manifest_sha256` to equal the freeze block's manifest, and its
+recompute (#529) runs this same code.
 
 ## Limits
 
