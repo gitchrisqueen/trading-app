@@ -43,6 +43,26 @@ describe('futures read guard', () => {
     return 'allowed';
   };
 
+  // The default document is the committed pre-registration. A test that reads it with no `docPath` must not depend
+  // on whether that file holds a freeze block yet, so it gives the default path a document of its own.
+  const NO_BLOCK = '# Futures\nNo freeze block in this document.\n';
+  const DEFAULT_ID = 'synthetic-default-id';
+  const WITH_BLOCK = FREEZE(`- Futures-read approval id: \`${DEFAULT_ID}\`\n- Futures frozen commit: \`${SHA}\``);
+  const realRead = fs.readFileSync;
+  let defaultDocSpy = null;
+  function stubDefaultDoc(text) {
+    if (defaultDocSpy) defaultDocSpy.mockRestore();
+    const target = path.resolve(guard.DEFAULT_PREREG_DOC);
+    defaultDocSpy = jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => {
+      if (typeof file === 'string' && path.resolve(file) === target) return text;
+      return realRead.call(fs, file, ...rest);
+    });
+  }
+  afterEach(() => {
+    if (defaultDocSpy) defaultDocSpy.mockRestore();
+    defaultDocSpy = null;
+  });
+
   test('the boundary is 2025-12-01 00:00 UTC', () => {
     expect(new Date(B).toISOString()).toBe('2025-12-01T00:00:00.000Z');
   });
@@ -82,9 +102,21 @@ describe('futures read guard', () => {
     expect(code(() => guard.loadFuturesBars({ manifestPath, docPath, approvalId: 'fut-go-1' }))).toBe('FREEZE_UNREADY');
   });
 
-  test('the default document has no freeze block yet, so the default read is refused', () => {
+  test('a default document with no freeze block refuses the default read', () => {
+    stubDefaultDoc(NO_BLOCK);
     expect(code(() => guard.assertFuturesRead({ to: B + 1, approvalId: 'fut-go-1' }))).toBe('FREEZE_UNREADY');
   });
+
+  test('a default document with a freeze block decides by its id: none or another id is refused, a listed id passes',
+    () => {
+      stubDefaultDoc(WITH_BLOCK);
+      const { evalDir } = setup(GOOD);
+      expect(code(() => guard.assertFuturesRead({ to: B + 1 }))).toBe('PAST_BOUNDARY');
+      expect(code(() => guard.assertFuturesRead({ to: B + 1, approvalId: 'fut-go-1' }))).toBe('BAD_APPROVAL');
+      const request = { to: B + 1, approvalId: DEFAULT_ID };
+      const opts = { evalDir, now: '2026-12-09T10:00:00.000Z', commitSha: 'd'.repeat(40) };
+      expect(code(() => guard.assertFuturesRead(request, opts))).toBe('allowed');
+    });
 
   test('an unfilled or invalid freeze block refuses', () => {
     const cases = [
@@ -389,12 +421,13 @@ describe('futures read guard', () => {
     }
 
     test('settlements past the boundary are read like bars: only inside the grant, with no new log line', async () => {
+      stubDefaultDoc(NO_BLOCK);
       const { docPath, evalDir } = setup(GOOD);
       const dataset = settlementsDataset(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-guard-settle-')),
         ['ESZ2025,1,2025-11-28,100,7', 'ESH2026,2,2025-12-01,101,7', 'ESH2026,2,2025-12-02,102,7']);
       const grant = { from: B - 86400000, to: B + 86400000, approvalId: ID };
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
-      // outside any grant: no id refuses a range past the boundary; the id with the repo's empty freeze block too
+      // outside any grant: no id refuses a range past the boundary; the id with a block-less default document too
       expect(code(() => guard.loadFuturesSettlements({ dataset, to: grant.to }))).toBe('PAST_BOUNDARY');
       expect(code(() => guard.loadFuturesSettlements({ dataset, ...grant }))).toBe('FREEZE_UNREADY');
       const inside = await guard.withFuturesHoldoutRead(grant, opts, async () =>
@@ -425,11 +458,12 @@ describe('futures read guard', () => {
     });
 
     test('inside the grant, a read outside the range, without the id or open-ended is decided as before', async () => {
+      stubDefaultDoc(NO_BLOCK);
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
       await guard.withFuturesHoldoutRead(range, opts, async () => {
         expect(code(() => guard.assertFuturesRead({ from: B, to: B + 120001 }))).toBe('PAST_BOUNDARY');
-        // the inner call has no docPath of its own, so the committed document decides: no freeze block yet
+        // the inner call has no docPath of its own, so the default document decides: it has no freeze block
         const refused = [
           { from: B, to: B + 120001, approvalId: ID },
           { from: B, approvalId: ID },
@@ -472,6 +506,7 @@ describe('futures read guard', () => {
     });
 
     test('the one call names both ends, and its range reaches the boundary', async () => {
+      stubDefaultDoc(NO_BLOCK);
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir };
       for (const bad of [{ to: B + 1 }, { from: B }, { from: B - 2, to: B }]) {
@@ -481,7 +516,7 @@ describe('futures read guard', () => {
       await expect(guard.withFuturesHoldoutRead(undefined, opts, async () => 1)).rejects.toMatchObject({
         code: 'RANGE',
       });
-      // no options: the committed document decides, which has no freeze block yet
+      // no options: the default document decides, which has no freeze block
       await expect(guard.withFuturesHoldoutRead(range, undefined, async () => 1)).rejects.toMatchObject({
         code: 'FREEZE_UNREADY',
       });
@@ -505,6 +540,7 @@ describe('futures read guard', () => {
     });
 
     test('logRerunCause appends a cause line that the chain accepts; a bad one is refused', () => {
+      stubDefaultDoc(NO_BLOCK);
       const { docPath, evalDir } = setup(GOOD);
       const opts = { docPath, evalDir, now: NOW, commitSha: COMMIT };
       guard.assertFuturesRead(range, opts);
@@ -648,6 +684,7 @@ describe('futures read guard', () => {
     });
 
     test('with NODE_ENV not test, a caller docPath does not open the read', () => {
+      stubDefaultDoc(NO_BLOCK);
       const { manifestPath, docPath, evalDir } = setup(GOOD);
       const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
       expect(code(() => guard.loadFuturesBars(opts))).toBe('allowed');
@@ -658,10 +695,21 @@ describe('futures read guard', () => {
     });
 
     test('with no Jest worker, a caller docPath does not open the read', () => {
+      stubDefaultDoc(NO_BLOCK);
       const { manifestPath, docPath, evalDir } = setup(GOOD);
       delete process.env.JEST_WORKER_ID;
       const opts = { manifestPath, docPath, evalDir, approvalId: 'fut-go-1' };
       expect(code(() => guard.loadFuturesBars(opts))).toBe('FREEZE_UNREADY');
+    });
+
+    test('with NODE_ENV not test and a default document with a block, a caller docPath decides nothing', () => {
+      stubDefaultDoc(WITH_BLOCK);
+      const { docPath, evalDir } = setup(GOOD);
+      process.env.NODE_ENV = 'production';
+      // the caller's document lists fut-go-1, the default one lists only DEFAULT_ID: the default one decides
+      const request = { to: B + 1, approvalId: 'fut-go-1' };
+      expect(code(() => guard.assertFuturesRead(request, { docPath, evalDir }))).toBe('BAD_APPROVAL');
+      expect(code(() => guard.assertFuturesRead({ to: B + 1 }, { docPath, evalDir }))).toBe('PAST_BOUNDARY');
     });
 
     test('the seam passes the four test options in a test run and drops them otherwise', () => {

@@ -234,6 +234,7 @@ describe('loadFuturesSettlements', () => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settle-guard-test-'));
     });
     afterEach(() => {
+        jest.restoreAllMocks();
         fs.rmSync(dir, {recursive: true, force: true});
     });
     const code = (fn) => {
@@ -255,9 +256,19 @@ describe('loadFuturesSettlements', () => {
         expect(JSON.stringify(rows)).not.toMatch(/102|103|104/);
     });
 
+    // The default document is the committed pre-registration; give the default path a document of its own so these
+    // tests do not depend on whether the committed one holds a freeze block yet.
+    const defaultDoc = (text) => {
+        const real = fs.readFileSync;
+        const target = path.resolve(guard.DEFAULT_PREREG_DOC);
+        return jest.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) =>
+            (typeof file === 'string' && path.resolve(file) === target ? text : real.call(fs, file, ...rest)));
+    };
+
     test('an approval id follows the bar guard (#555): refused while the freeze block lists none', () => {
         write(['ESZ2025,1,2025-11-28,100,7']);
-        // the repo's freeze block is not yet filled: every id refuses, as loadFuturesBars does
+        const spy = defaultDoc('# Futures\nNo freeze block in this document.\n');
+        // the default document has no freeze block: every id refuses, as loadFuturesBars does
         expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'any-id'}))).toBe('FREEZE_UNREADY');
         expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'any-id',
             to: '2026-01-01T00:00:00Z'}))).toBe('FREEZE_UNREADY');
@@ -266,6 +277,19 @@ describe('loadFuturesSettlements', () => {
         // no id and a range past the boundary refuses before anything is read
         expect(code(() => guard.loadFuturesSettlements({dataset: dir, to: '2025-12-01T00:00:01Z'})))
             .toBe('PAST_BOUNDARY');
+        spy.mockRestore();
+    });
+
+    test('an approval id the default document lists is decided by that list, not by the missing block', () => {
+        write(['ESZ2025,1,2025-11-28,100,7']);
+        const sha = 'a'.repeat(40);
+        const spy = defaultDoc('# Futures\n<!-- futures-freeze:start -->\n- Futures-read approval id: '
+            + `\`synthetic-listed-id\`\n- Futures frozen commit: \`${sha}\`\n<!-- futures-freeze:end -->\n`);
+        // a listed id is not refused for want of a block; an unlisted one is refused for not being listed
+        expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: 'other-id',
+            to: '2026-01-01T00:00:00Z'}))).toBe('BAD_APPROVAL');
+        expect(code(() => guard.loadFuturesSettlements({dataset: dir, approvalId: ''}))).toBe('PAST_BOUNDARY');
+        spy.mockRestore();
     });
 
     test('a `to` before the boundary keeps only rows dated before its UTC day', () => {
