@@ -38,11 +38,13 @@
   "- [x] Real CME fetch after #437 (prerequisite of the freeze: the freeze records the dataset manifest sha256) (done 2026-12-08: final dataset, top-level manifest sha256 0d1d18c9…ec98)",
   "- [x] #560: GC start rule skips an expiring volume leader (at least 5 trade dates before first notice); research-window check run, result kept privately (PR #565 merged 7f437b6)",
   "- [x] Private records store: every data-derived T28 record lives outside the public repo; the public repo commits only their sha256 hashes; the gate and the holdout command read `--records-dir` (rulings 292, 293; freeze prerequisite) (#572, PR #576 merged 08408e1)",
-  "- [ ] Synthetic CME set that trades, to time the six-cell score plus the holdout against the 3 h rule (freeze prerequisite)",
+  "- [x] Synthetic CME set that trades, to time the six-cell score plus the holdout against the 3 h rule (freeze prerequisite) (#570, PR #585 merged 5da4e69; score + holdout projected under 3 h, synthetic upper bound)",
   "- [x] CME calendar: close times cite CME notices; unsourced entries move to a private calendar overlay, checked by hash (coordinator ruling under 269 and 293; freeze prerequisite) (#571, PR #578 merged ce65453)",
   "- [x] #580: back up the private records store after each store commit, with a sha256 check (ruling 297; freeze prerequisite) (PR #581 merged 87e61b5)",
-  "- [ ] Amendment PR to `docs/go-no-go/preregistration-futures.md`: every ruled change since PR #448, cited (before the freeze PR)",
-  "- [ ] #420 freeze PR (after everything above)",
+  "- [x] Amendment PR to `docs/go-no-go/preregistration-futures.md`: every ruled change since PR #448, cited (before the freeze PR) (PR #587 merged cf0cde5)",
+  "- [x] Guard tests must not depend on the committed pre-registration having no freeze block (8 tests; freeze prerequisite, test-only PR before the freeze) (#588, PR #589 merged 9c75455)",
+  "- [x] #420 freeze PR (after everything above) (PR #591 merged afbaad6; frozen commit 9c75455)",
   "- [x] #529: the gate recomputes pooled, A8 and trial_code from the ledger at HEAD and refuses on any difference. **This is a freeze prerequisite** (coordinator, 2026-12-08): the holdout runs on the one frozen commit, with no second commit and no pre-registration change. (closed, completed)",
+  "- [x] Run stopped at the first cell on an engine error (no statistic produced): drop and count every 1-minute bar with no session; amendment; re-freeze; per-cell one-fold real-data smoke test (coordinator ruling 269, 2026-12-09) (#593 PR #594 27dafc5; second amendment PR #596 b312eca; re-freeze PR #597 93c6cb6; every-fold smoke test passed)",
   "- [ ] #425 T28g: run the one pre-registered test and write the results report (after a to f)"
 ]
