@@ -416,6 +416,34 @@ const datasetHashes = (runs) => Array.from(new Set(runs.map(r => (r.manifest.dat
     typeof r.manifest.data.manifest_sha256 === 'string' ? r.manifest.data.manifest_sha256 : null))));
 
 /**
+ * The one dataset manifest sha256 of a cell with no test run (an all-flat walk-forward), from the
+ * `data.manifest_sha256` its training trials recorded in the ledger (issue #600). Every training trial must name one,
+ * and all must name the same: the cell then proves the dataset it read from its own ledger records, as a cell that
+ * traded does from its test runs. A traded cell keeps `datasetHashes`, its test runs' manifests.
+ * @param {Object} wf  the cell's walk-forward (groupWalkForwards)
+ * @param {Map<string, string>} manifests  trial id to the manifest sha256 its start record names
+ * @param {string} key  the cell, for the message
+ * @returns {string[]} the one hash
+ * @throws {FuturesScoreError} FLAT_MANIFEST_MISSING (a training trial records none, or there is none),
+ *         FLAT_MANIFEST_MISMATCH (the training trials name more than one)
+ */
+function flatCellDatasetHashes(wf, manifests, key) {
+    const train = wf.rows.filter(r => r.walk_forward.role === 'train');
+    const named = train.map(r => manifests.get(r.trial_id));
+    if (!train.length || named.some(h => typeof h !== 'string')) {
+        throw new FuturesScoreError(`${key} has no test run, and ${train.length ? 'a training trial of it records' +
+            ' no' : 'it has no training trial that records a'} dataset manifest sha256 in the ledger: its dataset ` +
+            'cannot be named', 'FLAT_MANIFEST_MISSING');
+    }
+    const distinct = Array.from(new Set(named));
+    if (distinct.length !== 1) {
+        throw new FuturesScoreError(`${key} has no test run, and its ${train.length} training trials name ` +
+            `${distinct.length} dataset manifest sha256 values, not one`, 'FLAT_MANIFEST_MISMATCH');
+    }
+    return distinct;
+}
+
+/**
  * The code each trial of a cell ran on: the distinct (commit, dirty) pairs the ledger records for the walk-forward's
  * train and test trials and its doubled-cost trials, with how many trials each covers.
  */
@@ -474,7 +502,8 @@ function readCell(cell, spec, options) {
             costs2x_writer: read.c2.writer, costs2x_sha256: stitched.sha256(read.c2Text),
             log_sha256: stitched.sha256(logText), test_halts: read.halts,
             test_trials: read.foldInputs.map(f => f.trial_id), walk_forward_config_sha256: source.config_sha256,
-            dataset_manifest_sha256: datasetHashes(source.runs), trial_code: trialCode(read)},
+            dataset_manifest_sha256: wf.test.seen === 0 ? flatCellDatasetHashes(wf, read.manifests, cell.key) :
+                datasetHashes(source.runs), trial_code: trialCode(read)},
     };
 }
 
@@ -631,7 +660,8 @@ function gitState(git) {
  *  - `provenance.commit`: HEAD when the score began, if HEAD was the same when it ended; `tree_clean`: the tree was
  *    clean at both moments. `frozen_commit`: the freeze block's, or null (and `freeze_error`) when it cannot be read.
  *  - `node_version`: the Node version the score ran on (`process.version`); the holdout gate refuses a run on another.
- *  - `dataset_manifest_sha256`: the one dataset manifest sha256 every test run of every cell names, else null.
+ *  - `dataset_manifest_sha256`: the one dataset manifest sha256 every cell names, else null. A cell that traded
+ *    names its test runs' manifests; an all-flat cell, its training trials' ledger records (issue #600).
  *  - `config_sha256`: the sha256 of each cell's config file under `backtests/futures-sd/` at that commit;
  *    `config_matches_walk_forward`: that config, normalised as the walk-forward command does, hashes to the cell's
  *    walk-forward config (so the walk-forward was run from it).
@@ -735,7 +765,8 @@ function scoreWithRecord(specs, options, {git, repoRoot, docText, parseFreeze, r
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
     criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
-    trainingOf, cellWeekly, gitState, recordFields, scoreWithRecord, ledgerFingerprint, FuturesScoreError, CELLS,
+    trainingOf, cellWeekly, flatCellDatasetHashes, gitState, recordFields, scoreWithRecord, ledgerFingerprint,
+    FuturesScoreError, CELLS,
     ROOTS, PRESETS,
     DAYS_PER_YEAR, START_EQUITY_USD,
     FUTURES_SCORE_VERSION, PREREGISTRATION, CONFIG_DIR,

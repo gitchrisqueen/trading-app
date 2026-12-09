@@ -27,7 +27,7 @@ const costsCommand = require('../scripts/backtest/walkforward-costs2x');
 const command = require('../scripts/eval/futures-score');
 const fx = require('./fixtures/leaderboard');
 const {makeStore} = require('./fixtures/records-store');
-const {freezeBlock, PROSE} = require('./fixtures/futures-holdout-setup');
+const {freezeBlock, PROSE, scoreRecord} = require('./fixtures/futures-holdout-setup');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -119,7 +119,7 @@ describe('six cells whose every fold was flat, read from their folders', () => {
             }
             expect(cell.series.returns.every(x => x.r === 0)).toBe(true);
             expect(cell.doubled).toMatchObject({missing: null});
-            expect(cell.inputs).toMatchObject({test_trials: [], dataset_manifest_sha256: [],
+            expect(cell.inputs).toMatchObject({test_trials: [], dataset_manifest_sha256: [sha256('m')],
                 trial_code: [{commit: 'a'.repeat(40), dirty: false, trials: 2}], costs2x_id: 'c2x'});
         });
 
@@ -152,6 +152,41 @@ describe('six cells whose every fold was flat, read from their folders', () => {
         expect(readJson(path.join(out, 'fs-flat', 'futures-score.json'))).toMatchObject({status: 'fail',
             verdicts: {pooled: 'fail', a8: 'fail', decides: 'fail'}});
     });
+
+    test('every all-flat cell names the one dataset its training trials recorded; the gate accepts that value (#600)',
+        () => {
+            const repo = path.join(publicRepo, 'repo-600');
+            const configs = {};
+            fs.mkdirSync(path.join(repo, F.CONFIG_DIR), {recursive: true});
+            for (const key of KEYS) {
+                const text = `{"family": "fsd-${key}"}\n`;
+                fs.writeFileSync(path.join(repo, F.CONFIG_DIR, `fsd-${key}.walkforward.json`), text);
+                configs[key] = sha256(text);
+            }
+            const docPath = path.join(repo, 'prereg.md');
+            const git = (args) => (args[0] === 'rev-parse' ? `${'c'.repeat(40)}\n` : '');
+            fs.writeFileSync(docPath, PROSE + freezeBlock({configs, manifest: sha256('m')}));
+            const out = path.join(dir, 'reports-600');
+            expect(command.main(['--id', 'fs-600', '--writer', 'w3', '--out', out, ...cellArgs], () => {},
+                options({repoRoot: repo, docPath, git}))).toBe(1);
+            const record = readJson(path.join(out, 'fs-600', 'futures-score.json'));
+            expect(record.provenance).toMatchObject({dataset_manifest_sha256: sha256('m'),
+                dataset_manifest_note: null});
+            for (const key of KEYS) expect(record.inputs[key].dataset_manifest_sha256).toEqual([sha256('m')]);
+            // The same value in a record that passes, through the gate's own check: no SCORE_MANIFEST_MISMATCH
+            const {provenance} = record;
+            const file = path.join(dir, 'reports-600', 'fs-pass.json');
+            fs.writeFileSync(file, JSON.stringify(scoreRecord({manifest: provenance.dataset_manifest_sha256, configs,
+                change: {provenance: {ledger_sha256: provenance.ledger_sha256, ledger_n: provenance.ledger_n}}})));
+            const freeze = holdout.parseHoldoutFreeze(PROSE + freezeBlock({configs, manifest: sha256('m')}));
+            expect(holdout.checkScore({file, repoRoot: repo, recordsRoot: dir, freeze, head: 'a'.repeat(40),
+                git: () => '', trialsDir})).toMatchObject({file: 'reports-600/fs-pass.json'});
+            // And with the manifest the gate does not know, it still refuses (the gate is as strong as before)
+            fs.writeFileSync(file, JSON.stringify(scoreRecord({manifest: 'e'.repeat(64), configs,
+                change: {provenance: {ledger_sha256: provenance.ledger_sha256, ledger_n: provenance.ledger_n}}})));
+            expect(() => holdout.checkScore({file, repoRoot: repo, recordsRoot: dir, freeze, head: 'a'.repeat(40),
+                git: () => '', trialsDir})).toThrow(expect.objectContaining({code: 'SCORE_MANIFEST_MISMATCH'}));
+        });
 
     test('the holdout gate scores the recorded inputs again and gets the same record (#529); it stays unread', () => {
         const repo = path.join(publicRepo, 'repo');
@@ -193,5 +228,87 @@ describe('six cells whose every fold was flat, read from their folders', () => {
     test('the ledger holds only the two training trials: the command wrote no trial', () => {
         const rows = trials.summaryTable(trials.buildTrials(trials.loadLedgers(trialsDir)));
         expect(rows.map(r => r.run_id)).toEqual(['f01-train-c01', 'f02-train-c01']);
+    });
+});
+
+/*
+ * An all-flat cell names its dataset from its own training trials (issue #600): they must agree on one manifest, or
+ * the score refuses with its own code and writes nothing.
+ */
+describe('an all-flat cell whose training trials do not name one dataset', () => {
+    let dir;
+    let trialsDir;
+    let wfDir;
+    let logFile;
+    let cellArgs;
+
+    const dbl = () => path.join(wfDir, 'costs2x', 'c2x');
+    const options = () => ({trialsDir, reference: null, seeds: 20, loadHistory: noBars});
+
+    beforeAll(async () => {
+        dir = makeStore(fs.mkdtempSync(path.join(os.tmpdir(), 'futures-flat-manifest-')));
+        trialsDir = path.join(dir, 'trials');
+        fs.mkdirSync(trialsDir);
+        // The two training trials ran on two datasets
+        TRAIN.forEach(([from, to], i) => fx.writeTrial(trialsDir, {i: i + 1, family: 'fsd-flat', key: 'c01',
+            runId: `f0${i + 1}-train-c01`, trades: [], from: at8(from), to: at8(to), dataSha: sha256(`data-${i}`),
+            purpose: windowPurpose({candidates: [{}]}, HASH, 'wf-flat', 2, i + 1, 'train', 'c01')}));
+        wfDir = path.join(dir, 'walkforward', 'wf-flat');
+        fs.mkdirSync(wfDir, {recursive: true});
+        const config = {base: {cmeFutures: {root: 'ES', feePerSideUsd: 2.3}, startingEquity: 1000000}};
+        const folds = TESTS.map(([from, to], i) => ({fold: i + 1, test_from: at8(from), test_to: at8(to), flat: true,
+            selected: null, test: {run_id: null}}));
+        for (const [name, value] of Object.entries({config, folds, metrics: {config_sha256: configHash(config)},
+            progress: {status: 'done'}})) {
+            fs.writeFileSync(path.join(wfDir, `${name}.json`), JSON.stringify(value, null, 2) + '\n');
+        }
+        logFile = path.join(dir, 'walkforward.log');
+        fs.writeFileSync(logFile, [1, 2].map(k => `[walkforward] fold ${k}/2 train c01\n` +
+            `[walkforward] fold ${k}/2 no selectable candidate: flat\n`).join(''));
+        expect(await costsCommand.main([wfDir, '--id', 'c2x', '--writer', 'w2', '--records-dir', dir],
+            {trial: {trialsDir}, print: () => {}})).toBe(0);
+        cellArgs = ['--records-dir', dir].concat(KEYS.flatMap(cell => ['--cell', cell.replace('-', ':'),
+            '--walkforward', wfDir, '--costs2x', dbl(), '--log', logFile]));
+    });
+
+    afterAll(() => {
+        fs.rmSync(dir, {recursive: true, force: true});
+    });
+
+    test('the score refuses with FLAT_MANIFEST_MISMATCH (exit 2 through the command) and writes nothing', () => {
+        const out = path.join(dir, 'out');
+        expect(() => command.main(['--id', 'fs-mixed', '--writer', 'w3', '--out', out, ...cellArgs], () => {},
+            options())).toThrow(expect.objectContaining({name: 'FuturesScoreError', code: 'FLAT_MANIFEST_MISMATCH',
+            message: expect.stringMatching(/^es-daily has no test run, and its 2 training trials name 2 dataset/)}));
+        expect(fs.existsSync(out)).toBe(false);
+    });
+});
+
+describe('flatCellDatasetHashes', () => {
+    const wf = (...roles) => ({rows: roles.map((role, i) => ({trial_id: `t${i}`, walk_forward: {role}}))});
+    const A = 'a'.repeat(64);
+    const code = (fn) => {
+        try {
+            fn();
+        } catch (error) {
+            return error.code;
+        }
+        return null;
+    };
+
+    test('one hash when every training trial names it, whatever the test rows', () => {
+        const m = new Map([['t0', A], ['t1', A], ['t2', 'b'.repeat(64)]]);
+        expect(F.flatCellDatasetHashes(wf('train', 'train', 'test'), m, 'es-daily')).toEqual([A]);
+    });
+
+    test('two hashes: FLAT_MANIFEST_MISMATCH', () => {
+        const m = new Map([['t0', A], ['t1', 'b'.repeat(64)]]);
+        expect(code(() => F.flatCellDatasetHashes(wf('train', 'train'), m, 'es-daily'))).toBe('FLAT_MANIFEST_MISMATCH');
+    });
+
+    test('a training trial that records none (an amended trial), or no training trial: FLAT_MANIFEST_MISSING', () => {
+        expect(code(() => F.flatCellDatasetHashes(wf('train', 'train'), new Map([['t0', A]]), 'es-daily')))
+            .toBe('FLAT_MANIFEST_MISSING');
+        expect(code(() => F.flatCellDatasetHashes(wf(), new Map(), 'es-daily'))).toBe('FLAT_MANIFEST_MISSING');
     });
 });

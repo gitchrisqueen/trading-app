@@ -266,7 +266,8 @@ function readFileText(file, label) {
 
 /** The one complete walk-forward of the ledger that a folder is. */
 function findWalkForward(view, id, config12) {
-    const rows = trials.summaryTable(trials.buildTrials(view));
+    const list = trials.buildTrials(view);
+    const rows = trials.summaryTable(list);
     const found = wft.groupWalkForwards(rows).filter(w => w.id === id && (!config12 || w.config12 === config12));
     if (found.length !== 1) {
         throw new StitchedScoreError(found.length ? `${found.length} walk-forwards in the ledger have the id ${id}: ` +
@@ -276,7 +277,10 @@ function findWalkForward(view, id, config12) {
         throw new StitchedScoreError(`walk-forward ${id} is ${found[0].status}: only a complete walk-forward is ` +
             'scored', 'INCOMPLETE');
     }
-    return {wf: found[0], rows};
+    // The dataset manifest sha256 each trial recorded when it started (an amended trial records none)
+    const manifests = new Map(list.filter(t => !t.amended && t.started.data)
+        .map(t => [t.trial_id, t.started.data.manifest_sha256]));
+    return {wf: found[0], rows, manifests};
 }
 
 /**
@@ -341,7 +345,7 @@ function readWalkForwardCell(wfDir, costs2xDir, options) {
     if (!view.ok) {
         throw new StitchedScoreError(`The trial ledger does not verify: ${view.error}`, 'LEDGER');
     }
-    const {wf, rows} = findWalkForward(view, id, options.config12);
+    const {wf, rows, manifests} = findWalkForward(view, id, options.config12);
     const tw = wft.testWindows(wf);
     if (tw.status !== 'ok') {
         throw new StitchedScoreError(`the test windows of walk-forward ${id} cannot be read (${tw.reason})`,
@@ -382,7 +386,8 @@ function readWalkForwardCell(wfDir, costs2xDir, options) {
             trial_id: test.trial_id, run_id: test.run_id, ledger_sha256: test.ledger_sha256,
             starting_equity: config.startingEquity});
     }
-    return {id, wf, rows, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists, configChecks};
+    return {id, wf, rows, manifests, tw, halts, c2, c2Text, periods, trades, trades2, foldInputs, checkLists,
+        configChecks};
 }
 
 /**
