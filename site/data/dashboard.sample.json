@@ -171,23 +171,23 @@
     "issue": 418,
     "checklist": [
       {
-        "item": "freeze prerequisites",
+        "item": "Check what the freeze needs",
         "done": true
       },
       {
-        "item": "freeze",
+        "item": "Fix the rules (freeze)",
         "done": false
       },
       {
-        "item": "research runs",
+        "item": "Run the research tests",
         "done": false
       },
       {
-        "item": "the one holdout read",
+        "item": "Read the holdout once",
         "done": false
       },
       {
-        "item": "report",
+        "item": "Write the report",
         "done": false
       }
     ],

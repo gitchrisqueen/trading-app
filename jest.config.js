@@ -335,6 +335,20 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The private records store (issue #572): floors just under the measured values in the PR.
+        "**/src/backtest/recordsstore.js": {
+            "statements": 99,
+            "branches": 95,
+            "functions": 99,
+            "lines": 99
+        },
+        // The backup of the private records store (issue #580): measured 99.17 / 96.36 / 100 / 100.
+        "**/src/backtest/recordsbackup.js": {
+            "statements": 98,
+            "branches": 92,
+            "functions": 100,
+            "lines": 99
+        },
         // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
         "**/src/backtest/futuresholdout.js": {
             "statements": 98,
@@ -461,6 +475,13 @@ module.exports = {
         "**/scripts/dashboard/export.js": {
             "statements": 99,
             "branches": 89,
+            "functions": 99,
+            "lines": 99
+        },
+        // #418 step-label check (dashboard follow-up): measured 100 / 100 / 100 / 100 locally on 2026-12-08.
+        "**/scripts/dashboard/t28-labels-check.js": {
+            "statements": 99,
+            "branches": 99,
             "functions": 99,
             "lines": 99
         },

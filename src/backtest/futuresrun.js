@@ -19,7 +19,9 @@
  *   - A roll closes the old contract and opens the new one at the next session's open (each contract's first open at
  *     or after the roll), as two fills, each with the fee and the slippage (`rollFills`).
  *   - The daily bar is the trade date's session (the `cme` venue of historicalconnector.js).
- *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`).
+ *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`),
+ *     with the closes no CME notice gives taken from the dataset's private calendar overlay (`loadCalendarOverlay`,
+ *     sha256 checked; refused with its own code when missing or changed).
  */
 'use strict';
 
@@ -33,8 +35,8 @@ const {continuousSeries, definitionToContract, rollFills} = require('./cmecontin
 const {frontMonthSchedule} = require('./cmerolls');
 const {PRODUCTS, parseSymbol} = require('./cmecontracts');
 const {ctFields, isoDate, sessionBounds, tradeDate, buildSessionBars} = require('./cmesessions');
-const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar} =
-    require('./cmecalendar');
+const {observedSessions, reconcile, assertReconciled, expectedDayTable, expectedDays, reconciledCalendar,
+    loadCalendarOverlay} = require('./cmecalendar');
 const {hasGapSetups, buildSetups, dailyAtrBefore} = require('./cmesetups');
 const {validateSpec} = require('./instruments');
 const {ticksToPrice, roundToTick} = require('../engine/exits');
@@ -254,10 +256,15 @@ function missingWeekdays(sessions, table, from, to) {
  * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
  * The opening-gap setups (`gapSetups`, a bar object per 1-minute bar of the range, and a pass over the daily bars)
  * are built only when `setups` is true: a replay that is not `scoreMode: 'ota'` never asks for one, and neither does
- * the report's second load (issue #481).
+ * the report's second load (issue #481). `recordsDir` names the private records store the calendar overlay is checked
+ * against (issue #571); without it, the store of an open holdout read, else FUTURES_RECORDS_DIR.
  */
-function loadSeries({dataset, root, from, to, setups = false}) {
+function loadSeries({dataset, root, from, to, setups = false, recordsDir}) {
     const {top, contracts} = contractsFor({dataset, root, from, to});
+    // The closes no CME notice gives, from the dataset's private overlay, checked against its salted digest before any
+    // bar is read (#571). Inside the holdout read, the store is the one the read was logged to.
+    const grant = activeFuturesGrant();
+    const overlay = loadCalendarOverlay(dataset, {recordsDir: recordsDir || (grant ? grant.recordsDir : undefined)});
     const minuteBars = {};
     const all = [];
     for (const c of contracts) {
@@ -276,7 +283,7 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     }
     const sessions = observedSessions(all);
     if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
-    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root);
+    const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root, overlay);
     assertReconciled(reconcile(completeSessions(sessions, from, to), table));
     const missing = missingWeekdays(sessions, table, from, to);
     if (missing.length) {
@@ -307,7 +314,7 @@ function loadSeries({dataset, root, from, to, setups = false}) {
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
     aligned.gapSetups = setups && hasGapSetups(root) ?
-        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to})) : new Map();
+        gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to, overlay})) : new Map();
     return aligned;
 }
 

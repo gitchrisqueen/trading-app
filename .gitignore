@@ -112,6 +112,10 @@ aws_docker_config.json
 /gng-logs/
 /fsd-logs/
 /fsd-scores/
+# The futures access log and holdout records live in the private records store (docs/futures-holdout.md)
+/eval/futures-access.jsonl
+/eval/futures-access.jsonl.lock
+/eval/futures-holdout/
 
 # Claude Code worktrees (subagent and --worktree checkouts): local only, never tracked.
 .claude/worktrees/

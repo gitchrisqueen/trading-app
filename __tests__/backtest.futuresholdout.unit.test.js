@@ -15,6 +15,7 @@ const path = require('path');
 const h = require('../src/backtest/futuresholdout');
 const futuresScore = require('../src/backtest/futuresscore');
 const {freezeBlock, scoreRecord, PROSE, KEYS} = require('./fixtures/futures-holdout-setup');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 const [A1, A2] = h.ATTEMPTS;
 const B = h.HOLDOUT_WINDOW.from;
@@ -262,6 +263,13 @@ describe('the holdout sets file', () => {
         expect(codeOf(() => h.checkData(cell, HEX('d'), {}))).toBe('MANIFEST_NOT_FROZEN');
         fs.writeFileSync(path.join(dir, 'manifest.json'), '{}');
         const sha = require('crypto').createHash('sha256').update('{}').digest('hex');
+        // The private calendar overlay is checked before the read opens (issue #571): missing, then changed
+        const starts = jest.fn(() => null);
+        expect(codeOf(() => h.checkData(cell, sha, {dataStartMs: starts}))).toBe('OVERLAY_MISSING');
+        fs.writeFileSync(path.join(dir, 'calendar-overlay.json'), '{"format":"cme-calendar-overlay/1","entries":[]}');
+        expect(codeOf(() => h.checkData(cell, sha, {dataStartMs: starts}))).toBe('OVERLAY_HASH');
+        expect(starts).not.toHaveBeenCalled();
+        writeSyntheticOverlay(dir);
         expect(() => h.checkData(cell, sha, {dataStartMs: () => null})).toThrow(/the data starts at nowhere/);
     });
 });

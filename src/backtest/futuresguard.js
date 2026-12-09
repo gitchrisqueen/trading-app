@@ -10,9 +10,12 @@
  * holdout.js (it reads four constants from it: the id cap, the genesis hash, the lock suffix and the eval folder);
  * the BTC windows stay as holdout.js defines them.
  *
- * Every allowed read past the boundary appends one line to eval/futures-access.jsonl before the bars are read, in a
- * hash chain like the BTC log (docs/futures-read-guard.md). A log that does not verify, a held lock or a write
- * error refuses the read.
+ * Every allowed read past the boundary appends one line to the futures access log before the bars are read, in a hash
+ * chain like the BTC log (docs/futures-read-guard.md). A log that does not verify, a held lock or a write error
+ * refuses the read. The log is a data-derived record, so it lives in the private records store (issue #572,
+ * recordsstore.js): `<records-dir>/eval/futures-access.jsonl`, the store named by the `recordsDir` option or by the
+ * environment variable FUTURES_RECORDS_DIR. Without one, every read that would be logged is refused (NO_RECORDS_DIR);
+ * the log is never written inside the public repository.
  *
  * The holdout command (futuresholdout.js, issue #441) makes one logged call for its whole range with
  * `withFuturesHoldoutRead`, which then opens a grant: inside it, a call with the same approval id for a range wholly
@@ -24,8 +27,9 @@
  * 2025-11-30T00:00:00Z. Anything else (a date with no time, an offset, a Date object) is refused with RANGE, so the
  * host time zone never decides a range. loadFuturesBars hands loadBars the parsed milliseconds.
  *
- * The options `docPath`, `evalDir`, `now` and `commitSha` exist for tests. They take effect only inside a Jest run
- * (NODE_ENV is "test" and JEST_WORKER_ID is set); anywhere else they are ignored (testOptions).
+ * The options `docPath`, `evalDir` (the log's folder, instead of the store's), `now` and `commitSha` exist for tests.
+ * They take effect only inside a Jest run (NODE_ENV is "test" and JEST_WORKER_ID is set); anywhere else they are
+ * ignored (testOptions).
  *
  * The freeze block is the text between two marker lines, each alone on its line and appearing once in the document:
  *   <!-- futures-freeze:start -->
@@ -43,12 +47,14 @@ const crypto = require('crypto');
 const childProcess = require('child_process');
 const { ID_MAX_LENGTH, GENESIS_PREV, LOCK_SUFFIX, DEFAULT_EVAL_DIR } = require('./holdout');
 const { loadBarsBehindFuturesGuard } = require('./barstore');
+const records = require('./recordsstore');
 
 const FUTURES_BOUNDARY_MS = Date.UTC(2025, 11, 1);
 const LOG_FILE = 'futures-access.jsonl';
 const MAX_TIME_MS = 8.64e15;
 const ISO_Z = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?Z$/;
-const DEFAULT_PREREG_DOC = path.resolve(__dirname, '..', '..', 'docs', 'go-no-go', 'preregistration-futures.md');
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const DEFAULT_PREREG_DOC = path.resolve(REPO_ROOT, 'docs', 'go-no-go', 'preregistration-futures.md');
 const FREEZE_START = '<!-- futures-freeze:start -->';
 const FREEZE_END = '<!-- futures-freeze:end -->';
 const FREEZE_ID_LINE = /^- Futures-read approval id: `([A-Za-z0-9][A-Za-z0-9._-]{0,63})`$/;
@@ -256,6 +262,37 @@ function readLog(logPath) {
 const logPathFor = (evalDir) => path.join(evalDir || DEFAULT_EVAL_DIR, LOG_FILE);
 
 /**
+ * The folder of the access log a logged call appends to (issue #572): `<records-dir>/eval` of the store that
+ * `rawOptions.recordsDir` names (checked: recordsstore.checkShape), else the test-only `evalDir` (Jest only), else the
+ * store FUTURES_RECORDS_DIR names (outside Jest). Without one the call is refused with NO_RECORDS_DIR, so no line is
+ * ever written inside the public repository. A store that fails the shape check refuses with its own code.
+ */
+function logDirFor(rawOptions = {}) {
+  const fromStore = (dir) => {
+    try {
+      const evalDir = records.storePaths(records.checkShape(dir, { repoRoot: REPO_ROOT }).root).evalDir;
+      fs.mkdirSync(evalDir, { recursive: true });
+      return evalDir;
+    } catch (err) {
+      if (err instanceof records.RecordsStoreError) throw new FuturesGuardError(err.code, err.message);
+      const why = err.code || err.message;
+      throw new FuturesGuardError('LOG_IO', `The futures access log's folder cannot be made (${why})`);
+    }
+  };
+  if (rawOptions.recordsDir) return fromStore(rawOptions.recordsDir);
+  const seam = testOptions(rawOptions).evalDir;
+  if (seam) return seam;
+  // The variable is read outside a Jest run only, so a developer's shell setting never reaches a test's log
+  const env = inTestRun() ? '' : process.env[records.RECORDS_ENV];
+  if (env) return fromStore(env);
+  throw new FuturesGuardError(
+    'NO_RECORDS_DIR',
+    'The futures access log lives in the private records store: name it with --records-dir <records-dir> or ' +
+      `${records.RECORDS_ENV} (docs/futures-holdout.md, "Where the T28 records live"). Nothing was read or logged.`
+  );
+}
+
+/**
  * Reads and checks the futures access log in `options.evalDir` (default: the repo's eval folder). With
  * `options.expectedPrefix` the log must also extend that copy (see checkFuturesLogText).
  */
@@ -312,8 +349,8 @@ function resolveCommit(given) {
  * Appends one line under the lock, after the log verifies. `fields` are the line's own fields; seq, time, boundary,
  * commit and prev are added here. Any failure throws. Returns the record.
  */
-function appendLine(fields, options) {
-  const logPath = logPathFor(options.evalDir);
+function appendLine(fields, options, logDir) {
+  const logPath = logPathFor(logDir);
   try {
     return withLogLock(logPath, () => {
       const prior = readLog(logPath);
@@ -340,10 +377,12 @@ function appendLine(fields, options) {
 }
 
 /** Appends the line for one allowed read. Any failure throws, so the read does not happen. Returns the record. */
-function logAllowedRead({ fromMs, toMs, approvalId }, options) {
+function logAllowedRead({ fromMs, toMs, approvalId }, options, rawOptions) {
+  const logDir = logDirFor(rawOptions);
   return appendLine(
     { approvalId, from: fromMs === null ? null : toIso(fromMs), to: toMs === null ? null : toIso(toMs) },
-    options
+    options,
+    logDir
   );
 }
 
@@ -371,11 +410,19 @@ function grantCovers(approvalId, fromMs, toMs) {
   );
 }
 
-/** The open grant ({ approvalId, fromMs, toMs }), or null. */
+/**
+ * The open grant ({ approvalId, fromMs, toMs, recordsDir }), or null. `recordsDir` is the store the read was logged to
+ * (undefined in the test-only layout): the calendar overlay of the read is checked against it (issue #571).
+ */
 function activeFuturesGrant() {
   return activeGrant === null
     ? null
-    : { approvalId: activeGrant.approvalId, fromMs: activeGrant.fromMs, toMs: activeGrant.toMs };
+    : {
+        approvalId: activeGrant.approvalId,
+        fromMs: activeGrant.fromMs,
+        toMs: activeGrant.toMs,
+        recordsDir: activeGrant.recordsDir,
+      };
 }
 
 /**
@@ -392,7 +439,13 @@ async function withFuturesHoldoutRead(request = {}, rawOptions = {}, work) {
   }
   const record = assertFuturesRead(request, rawOptions);
   const options = testOptions(rawOptions);
-  activeGrant = { approvalId: request.approvalId, fromMs, toMs, docPath: options.docPath };
+  activeGrant = {
+    approvalId: request.approvalId,
+    fromMs,
+    toMs,
+    docPath: options.docPath,
+    recordsDir: rawOptions.recordsDir,
+  };
   try {
     return await work(record);
   } finally {
@@ -424,7 +477,12 @@ function logRerunCause({ approvalId, attempt, cause, recordSha256 } = {}, rawOpt
   if (!freeze.ids.includes(approvalId)) {
     throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
   }
-  return appendLine({ event: 'rerun-cause', attempt, cause, recordSha256, approvalId, from: null, to: null }, options);
+  const logDir = logDirFor(rawOptions);
+  return appendLine(
+    { event: 'rerun-cause', attempt, cause, recordSha256, approvalId, from: null, to: null },
+    options,
+    logDir
+  );
 }
 
 /**
@@ -450,9 +508,11 @@ function logEmissionBegin({ approvalId, attempt, recordSha256 } = {}, rawOptions
   if (!freeze.ids.includes(approvalId)) {
     throw new FuturesGuardError('BAD_APPROVAL', `The approval id is not listed in the freeze block. ${WHERE_TO_LOOK}`);
   }
+  const logDir = logDirFor(rawOptions);
   return appendLine(
     { event: 'emission-begin', attempt, recordSha256, approvalId, from: null, to: null },
-    options
+    options,
+    logDir
   );
 }
 
@@ -494,16 +554,16 @@ function assertFuturesRead({ from, to, approvalId } = {}, rawOptions = {}) {
   if (fromMs !== null && toMs !== null && toMs <= fromMs) {
     throw new FuturesGuardError('RANGE', '"to" must be after "from"');
   }
-  return logAllowedRead({ fromMs, toMs, approvalId }, options);
+  return logAllowedRead({ fromMs, toMs, approvalId }, options, rawOptions);
 }
 
 /**
  * loadBars behind the guard. Same options as loadBars, plus `approvalId`. `docPath`, `evalDir`, `now` and
  * `commitSha` are for tests and ignored outside a Jest run. loadBars gets the bounds as epoch ms.
  */
-function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, ...rest } = {}) {
+function loadFuturesBars({ approvalId, docPath, evalDir, now, commitSha, recordsDir, ...rest } = {}) {
   const request = { from: rest.from, to: rest.to, approvalId };
-  assertFuturesRead(request, { docPath, evalDir, now, commitSha });
+  assertFuturesRead(request, { docPath, evalDir, now, commitSha, recordsDir });
   const bounds = {};
   if (rest.from !== undefined && rest.from !== null) bounds.from = boundMs(rest.from, 'from');
   if (rest.to !== undefined && rest.to !== null) bounds.to = boundMs(rest.to, 'to');
@@ -529,18 +589,18 @@ const SETTLEMENTS_COLUMNS = 'symbol,instrument_id,session_date,settlement_price,
 const SESSION_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const BOUNDARY_DAY = toIso(FUTURES_BOUNDARY_MS).slice(0, 10);
 
-function settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha }) {
+function settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha, recordsDir }) {
   const withId = approvalId !== undefined && approvalId !== null;
   const hasTo = to !== undefined && to !== null;
-  if (withId || hasTo) assertFuturesRead({ from, to, approvalId }, { docPath, evalDir, now, commitSha });
+  if (withId || hasTo) assertFuturesRead({ from, to, approvalId }, { docPath, evalDir, now, commitSha, recordsDir });
   const toDay = hasTo ? toIso(boundMs(to, 'to')).slice(0, 10) : null;
   // An allowed open-ended read with an id (logged like an open-ended bar read) has no last day
   if (withId) return toDay === null ? '9999-12-31' : toDay;
   return toDay !== null && toDay < BOUNDARY_DAY ? toDay : BOUNDARY_DAY;
 }
 
-function loadFuturesSettlements({ dataset, approvalId, from, to, docPath, evalDir, now, commitSha } = {}) {
-  const lastDay = settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha });
+function loadFuturesSettlements({ dataset, approvalId, from, to, docPath, evalDir, now, commitSha, recordsDir } = {}) {
+  const lastDay = settlementsLastDay({ from, to, approvalId, docPath, evalDir, now, commitSha, recordsDir });
   if (typeof dataset !== 'string' || dataset === '') throw new FuturesGuardError('MANIFEST', 'dataset is required');
   let top;
   let text;
@@ -590,6 +650,7 @@ module.exports = {
   logRerunCause,
   logEmissionBegin,
   testOptions,
+  logDirFor,
   DEFAULT_PREREG_DOC,
   LOG_FILE,
   LOCK_SUFFIX,

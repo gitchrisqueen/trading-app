@@ -19,7 +19,7 @@
 const pa = require('../forward/paperaccount');
 const carry = require('../strategies/carry');
 const {findLeaks} = require('./leak');
-const {T28_TITLES} = require('./t28titles');
+const {checklistLines, labelOf} = require('./t28titles');
 
 const SCHEMA = 'trading-app-dashboard/1';
 const DAY_MS = 86400000;
@@ -32,6 +32,9 @@ const CAP_DAYS = 182;
 const EXPORT_TIMES_MS = [8 * HOUR_MS + 35 * 60000, 20 * HOUR_MS + 35 * 60000];
 const PAPER_NOTE = 'Judged once at the end; no early stop for success.';
 const TESTNET_NOTE = 'Tests the order path, not the strategy.';
+/** Ruling on licensed market data: T28 numbers stay private; the page shows only the final verdict word. */
+const T28_NOTE = 'This test uses licensed market data, so its numbers stay private. When it ends, this page shows ' +
+    'only the verdict: passed or failed.';
 /** carry-shadow STATUS outcomes that are fine (docs/carry-shadow.md); any other outcome needs a look. */
 const QUIET_OUTCOMES = ['filled', 'hold', 'skip'];
 const ORDER_STATES = {fill: 'filled', order_refused: 'refused', cancel: 'cancelled'};
@@ -62,7 +65,7 @@ function nextUpdate(nowMs) {
     return times.find((t) => t > nowMs);
 }
 
-/** Free text from outside (an exchange reason, a checklist line): one plain line, or withheld when it holds a leak. */
+/** Free text (an exchange reason, a checklist label): one plain line, or withheld when it holds a leak. */
 function safeText(text, max, denyHashes = []) {
     const line = String(text).replace(/`|\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
     return findLeaks(line, {denyHashes}).length ? '(withheld)' : line;
@@ -192,30 +195,19 @@ function carryTestnet(log, nowMs, clean) {
 }
 
 /**
- * A #418 checklist line as shown: its text when it is one of the frozen titles (src/dashboard/t28titles.js), else only
- * the issue numbers it names, else `(withheld)`. Free text typed into the issue (a result, a verdict) never shows.
+ * The #418 checklist (`- [ ]` and `- [x]` lines of the issue body), each line shown only as its curated label
+ * (src/dashboard/t28titles.js) and its done state. T28 results are never read.
  */
-function checklistItem(text, clean) {
-    const plain = String(text).replace(/`|\*\*/g, '').replace(/\s+/g, ' ').trim();
-    if (T28_TITLES.includes(plain)) {
-        return clean(plain, 400);
-    }
-    const refs = plain.match(/#\d{1,6}\b/g);
-    return refs ? refs.join(' ') : '(withheld)';
-}
-
-/** The #418 checklist (`- [ ]` and `- [x]` lines of the issue body). T28 results are never read. */
 function futuresT28(issue, clean) {
     const card = {id: 'futures-t28', title: 'Futures supply-and-demand test (T28)', judged: true, status: 'unknown',
         status_note: '', last_update: null, next_event: null};
-    const section = {issue: 418, checklist: [], results_published: false,
-        note: 'No result numbers are shown before the results are published; follow issue 418.'};
+    const section = {issue: 418, checklist: [], results_published: false, note: T28_NOTE};
     if (!issue.value) {
         card.status_note = unread(issue, 'issue 418 file');
         return {card, section};
     }
-    section.checklist = String(issue.value.body || '').split('\n').map((l) => /^\s*- \[([ xX])\] (.+)$/.exec(l))
-        .filter(Boolean).map((m) => ({item: checklistItem(m[2], clean), done: m[1] !== ' '}));
+    section.checklist = checklistLines(issue.value.body || '').map((l) => ({item: clean(labelOf(l.text), 400),
+        done: l.done}));
     const done = section.checklist.filter((c) => c.done).length;
     card.status = 'waiting';
     card.status_note = `${done} of ${section.checklist.length} checklist items done; the test runs after its freeze.`;
@@ -239,4 +231,4 @@ function buildDashboard({nowMs, paperLedger, watchStatus, testnetLog, issue418, 
         futures_t28: t28.section, past_results: PAST_RESULTS.map((r) => Object.assign({}, r))};
 }
 
-module.exports = {buildDashboard, nextUpdate, safeText, SCHEMA, MIN_DAYS, CAP_DAYS, PAPER_NOTE, TESTNET_NOTE};
+module.exports = {buildDashboard, nextUpdate, safeText, SCHEMA, MIN_DAYS, CAP_DAYS, PAPER_NOTE, TESTNET_NOTE, T28_NOTE};

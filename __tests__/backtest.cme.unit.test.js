@@ -216,17 +216,21 @@ describe('expected holidays and early closes', () => {
         expect(entry(2024, 'Day after Thanksgiving').open).toBeUndefined();
     });
 
-    test('national days of mourning and the unexplained gold halt are listed with their roots and sources', () => {
+    test('national days of mourning are listed with their roots and their CME notices', () => {
         const day = (date) => calendar.expectedDays(Number(date.slice(0, 4))).find((e) => e.date === date);
         expect(day('2018-12-05')).toMatchObject({kind: 'early', roots: ['ES', 'NQ'], verified: true,
             source: expect.stringMatching(/SER-8289/)});
         expect(day('2025-01-09')).toMatchObject({kind: 'early', roots: ['ES', 'NQ'], verified: true,
             source: expect.stringMatching(/ser-9499r/)});
-        // the data shows a short GC session and no CME notice was found, so it is listed but not verified
-        expect(day('2020-06-30')).toMatchObject({kind: 'early', roots: ['GC'], verified: false,
-            source: calendar.CALENDAR_SOURCE});
-        expect(day('2020-06-30').note).toMatch(/no CME notice found.*to verify/);
-        expect(calendar.expectedDays(2019).map((e) => e.name)).not.toContain('Gold session halt (no CME notice found)');
+    });
+
+    test('the code holds no short day without a CME notice: those are entries of the private overlay (#571)', () => {
+        for (let y = 2018; y <= 2026; y++) {
+            for (const e of calendar.expectedDays(y)) {
+                expect(e.name).not.toMatch(/halt|no CME notice/i);
+                expect(e.source).toMatch(/^https:\/\/www\.cmegroup\.com\//);
+            }
+        }
     });
 
     test('3 July is a short day for ES and NQ only, and a root keeps the entries that apply to it', () => {
@@ -239,8 +243,6 @@ describe('expected holidays and early closes', () => {
             .filter((e) => e.name.startsWith('National Day')).map((e) => e.date);
         expect(mourning('ES')).toEqual(['2018-12-05', '2025-01-09']);
         expect(mourning('GC')).toEqual([]);
-        expect(calendar.expectedDayTable(2020, 2020, 'GC').map((e) => e.date)).toContain('2020-06-30');
-        expect(calendar.expectedDayTable(2020, 2020, 'ES').map((e) => e.date)).not.toContain('2020-06-30');
     });
 
     test('weekend holidays move to the nearest weekday and weekend-only dates drop out', () => {
@@ -280,20 +282,52 @@ describe('session closes of the expected days (issue #456)', () => {
     const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     const closes = (date) => Object.fromEntries(Object.entries(find(date).closes).map(([r, m]) => [r, clock(m)]));
 
-    test('the clock times of docs/research/cme-calendar-check.md are in the table, CT, per root', () => {
-        expect(closes('2024-01-15')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // Martin Luther King Jr. Day
-        expect(closes('2021-01-18')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // gold 12:00 up to 2021
-        expect(closes('2025-07-04')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // gold 12:00 on 4 July 2025
-        expect(closes('2024-07-04')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'});
-        expect(closes('2024-06-19')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // Juneteenth
-        expect(closes('2023-11-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // day after Thanksgiving
-        expect(closes('2024-11-29')).toEqual({ES: '12:15', NQ: '12:15', GC: '13:45'});
-        expect(closes('2024-12-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // Christmas Eve
-        expect(closes('2024-07-03')).toEqual({ES: '12:15', NQ: '12:15'}); // 3 July: ES and NQ only
-        expect(closes('2023-04-07')).toEqual({ES: '08:15', NQ: '08:15'}); // Good Friday, jobs-report day
-        expect(closes('2018-12-05')).toEqual({ES: '08:30', NQ: '08:30'}); // national day of mourning
-        expect(closes('2025-01-09')).toEqual({ES: '08:30', NQ: '08:30'});
-        expect(closes('2020-06-30')).toEqual({GC: '09:11'}); // the unexplained gold halt
+    // Each expected close below is the one the CME document named next to it states (issue #571; the URLs are in
+    // CME_SCHEDULES of cmecalendar.js). None is read from market data.
+    test('the closes CME holiday schedules and notices state are in the table, CT, per root, with their source', () => {
+        expect(closes('2022-01-17')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // 2022 MLK schedule
+        expect(closes('2021-01-18')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // 2021 MLK schedule
+        expect(closes('2022-02-21')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // 2022 Presidents Day
+        expect(closes('2020-07-03')).toEqual({ES: '12:00', NQ: '12:00', GC: '12:00'}); // 2020 Independence Day
+        expect(closes('2023-07-04')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // 4th-of-july-2023.pdf
+        expect(closes('2023-06-19')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'}); // juneteenth-2023.pdf
+        expect(closes('2023-11-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // thanksgiving-day-2023.pdf
+        expect(closes('2020-12-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'}); // 2020 Christmas schedule
+        expect(closes('2023-07-03')).toEqual({ES: '12:15', NQ: '12:15'}); // 3 July: metals run the full session
+        expect(closes('2023-04-07')).toEqual({ES: '08:15', NQ: '08:15'}); // Good Friday 2023, a jobs-report day
+        expect(closes('2021-04-02')).toEqual({ES: '08:15', NQ: '08:15'}); // 2021 Good Friday schedule
+        expect(closes('2018-12-05')).toEqual({ES: '08:30', NQ: '08:30'}); // SER-8289
+        expect(closes('2025-01-09')).toEqual({ES: '08:30', NQ: '08:30'}); // SER-9499R
+        for (const date of ['2022-01-17', '2023-11-24', '2023-07-03', '2018-12-05', '2025-01-09']) {
+            for (const src of Object.values(find(date).closeSources)) {
+                expect(src).toMatch(/^https:\/\/www\.cmegroup\.com\/.+\.(xls|pdf|html)$/);
+            }
+        }
+    });
+
+    test('a year whose CME schedule was not read applies the same rule and says so', () => {
+        expect(closes('2024-01-15')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'});
+        expect(closes('2024-12-24')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'});
+        expect(closes('2019-11-29')).toEqual({ES: '12:15', NQ: '12:15', GC: '12:45'});
+        expect(closes('2026-01-19')).toEqual({ES: '12:00', NQ: '12:00', GC: '13:30'});
+        for (const date of ['2024-01-15', '2024-12-24', '2019-11-29', '2026-01-19']) {
+            for (const src of Object.values(find(date).closeSources)) expect(src).toMatch(/^rule \(CLOSE_RULES\)/);
+        }
+    });
+
+    test('every close source is a listed cmegroup.com document or the rule label; rule-labelled closes by year', () => {
+        // Counts of code entries (root closes), computed from the rule table only: no market data
+        const ruled = {};
+        for (let year = 2018; year <= 2027; year++) {
+            for (const e of calendar.expectedDays(year)) {
+                for (const src of Object.values(e.closeSources)) {
+                    if (/^rule \(CLOSE_RULES\)/.test(src)) ruled[year] = (ruled[year] || 0) + 1;
+                    else expect(src).toMatch(/^https:\/\/www\.cmegroup\.com\/.+\.(xls|pdf|html)$/);
+                }
+            }
+        }
+        expect(ruled).toEqual({2018: 17, 2019: 18, 2020: 9, 2021: 9, 2022: 9, 2023: 6, 2024: 29, 2025: 29, 2026: 27,
+            2027: 24});
     });
 
     test('a closed holiday has no close, and every close is before the 16:00 CT regular close', () => {

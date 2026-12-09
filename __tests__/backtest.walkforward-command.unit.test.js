@@ -78,7 +78,9 @@ describe('arguments', () => {
         expect(cmd.parseArgs(['c.json', '--out', 'o', '--id', 'x', '--writer', 'w', '--quiet', '--folds-only',
             '--allow-dirty'])).toEqual({config: 'c.json', out: 'o', id: 'x', writer: 'w', quiet: true,
             foldsOnly: true, allowDirty: true});
-        expect(cmd.parseArgs([])).toEqual({out: 'walkforward', quiet: false});
+        // No --out: main picks walkforward/, or <records-dir>/walkforward/ for an fsd- run (issue #572)
+        expect(cmd.parseArgs([])).toEqual({quiet: false});
+        expect(cmd.parseArgs(['--records-dir', 'r']).recordsDir).toBe('r');
         expect(cmd.parseArgs(['--help']).help).toBe(true);
     });
 
