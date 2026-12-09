@@ -66,25 +66,34 @@ is under "Cost of an `ota` run".
    go and does not reach this check: set `FUTURES_RECORDS_DIR` to the same store. Refusals: `OVERLAY_NO_STORE`,
    `OVERLAY_MISSING`, `OVERLAY_HASH` and the other codes in
    [cme-sessions.md](cme-sessions.md#private-calendar-overlay-issue-571).
-4. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
+4. **Drops every bar that belongs to no session (issue #593).** Before the schedule, the series and the engine, every
+   1-minute bar of every contract read is dropped when it has no trade date (`tradeDate` is `null`: the daily break,
+   the weekend) or when its trade date is one the reconciled calendar (`reconciledCalendar`, with the overlay) has the
+   root closed all day (`isClosed`: a holiday full close). The rule is keyed on the trade date and the calendar, never
+   on a clock time, and no bar is given a trade date it does not have. A minute after an early close keeps its trade
+   date and is not dropped here. The drops are counted in the run manifest (`futures.outside_session_dropped`). The
+   rule is the same for every load: walk-forward training and test runs, the doubled-cost re-run, the report's second
+   load and the holdout command (there is no window-specific branch). Before it, one real bar stamped inside the daily
+   break was enough to stop a run with a `1D` timeframe (`sessionBucket` threw).
+5. **Picks the held contract.** Contracts of the held cycle (ES and NQ H, M, U, Z; GC G, J, M, Q, Z) from
    `definitions.csv`, each checked by `definitionToContract`. `frontMonthSchedule` rolls on volume at a session's close,
    effective at the next open, never back, and never holds a contract on its last 5 trade dates, counted from the last
    trading day (ES, NQ: the CT date of the definition's expiration) or from first notice day (GC: the last business day
    of the month before the contract month, rule-derived from the same holiday table: to verify).
-5. **Builds the series.** `continuousSeries` back-adjusts each roll by the final settlement spread of its decision
+6. **Builds the series.** `continuousSeries` back-adjusts each roll by the final settlement spread of its decision
    date (issue #555; `settlements.csv` read through `loadFuturesSettlements` with the bars' range), or by the
    reference-minute gap when a leg has no final settlement (counted in `futures.roll_reference`); no look-ahead (see
    [cme-continuous.md](cme-continuous.md), "The roll reference"). Raw CME prices and settlements are on the tick grid,
    so the gaps are whole ticks; the offset is still cut to ticks as in the dated run. Zones,
    signals and every decision read the adjusted series. Orders, fills, sizing and costs use the held contract's raw
    prices (the #432 rule).
-6. **Rolls at the next open.** At the first bar of the new contract the open position is closed on the old contract at
+7. **Rolls at the next open.** At the first bar of the new contract the open position is closed on the old contract at
    its first open at or after the roll (the session open), and reopened on the new contract at its open, as two fills
    priced by `rollFills`: each moved `slippageTicks` against the trader and charged `feePerSideUsd` per contract.
    Resting stops and targets keep their distance: they move to the new contract by the roll difference. If the old
    contract has no bar in that minute, its reference close is used and `futures.rolls[].fill_from_source` says
    `reference_close`. Flat at a roll, nothing is booked.
-7. **Daily bars are trade dates.** The `cme` venue builds the `1D` bar from 17:00 CT to 16:00 CT
+8. **Daily bars are trade dates.** The `cme` venue builds the `1D` bar from 17:00 CT to 16:00 CT
    (`sessionBucket`); intraday bars are UTC buckets, whose edges are CT hour edges.
 
 ## Tick grid (issue #495)
@@ -142,7 +151,9 @@ close.
 priced at and where the old one came from, position, fee, slippage and cost in USD), the totals, the rolls before the
 replay and the schedule's roll decisions. `futures.roll_reference` gives the roll reference rule of the loaded series
 (issue #555): the assumed publication time, the number of rolls, how many took their gap from the final settlement
-spread and how many fell back to the minute rule, with the dates and the contract that lacked a settlement. `data.files`
+spread and how many fell back to the minute rule, with the dates and the contract that lacked a settlement.
+`futures.outside_session_dropped` is the number of 1-minute bars of the run's root (all contracts read over the load
+range) dropped because they belong to no session (step 4); 0 when none was. It is a count only. `data.files`
 lists `settlements.csv` with its sha256. The report reads the held contract's raw bars over the run's own load range
 (so its schedule is the run's) and prints a futures caveat.
 

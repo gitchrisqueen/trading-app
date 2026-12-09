@@ -46,10 +46,12 @@ function closeBar(date, price) {
 }
 
 /**
- * Write the dataset into `outDir` and return the window to replay and the dataset folder.
+ * Write the dataset into `outDir` and return the window to replay and the dataset folder. `extraBars` (epoch ms) adds
+ * one boring bar at 100 at each of those minutes, wherever it falls (issue #593: a minute that belongs to no session);
+ * the default is none, and then nothing else changes.
  * @returns {{dataset: string, window: {from: number, to: number}, scenario: Object}}
  */
-function writeHoldoutScenario(outDir, {timeframes = TIMEFRAMES} = {}) {
+function writeHoldoutScenario(outDir, {timeframes = TIMEFRAMES, extraBars = []} = {}) {
     const s = scenarioFrom(START);
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2025, 2026).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -61,6 +63,10 @@ function writeHoldoutScenario(outDir, {timeframes = TIMEFRAMES} = {}) {
         bars.push(closeBar(date, 100));
     }
     bars.push(...s.bars);
+    if (extraBars.length) {
+        for (const time of extraBars) bars.push({time, open: 100, high: 101, low: 99, close: 100, volume: 1});
+        bars.sort((a, b) => a.time - b.time);
+    }
     const defs = new Map([['201', {symbol: 'ESH6', instrumentId: '201', root: 'ES',
         expirationMs: Date.UTC(2026, 2, 20, 13, 30), tickSize: '0.25', pointValue: '50', unitOfMeasure: 'IPNT',
         currency: 'USD'}]]);

@@ -22,6 +22,9 @@
  *   - Before any replay the trade dates of the data reconcile with the CME calendar table (`assertReconciled`),
  *     with the closes no CME notice gives taken from the dataset's private calendar overlay (`loadCalendarOverlay`,
  *     sha256 checked; refused with its own code when missing or changed).
+ *   - Every 1-minute bar that belongs to no session (no trade date, or a trade date the reconciled calendar has the
+ *     root closed all day) is dropped before the schedule, the series and the engine, and counted
+ *     (`futures.outside_session_dropped`, issue #593). The same rule for every window, the holdout's included.
  */
 'use strict';
 
@@ -251,6 +254,30 @@ function missingWeekdays(sessions, table, from, to) {
 }
 
 /**
+ * Drop, in place, every 1-minute bar that belongs to no session, and return how many were dropped (issue #593). A bar
+ * belongs to no session when it has no trade date (`tradeDate` null: the daily break, the weekend) or when its trade
+ * date is one the reconciled calendar has the root closed all day (a holiday full close). It is keyed on the trade
+ * date and the calendar, never on a clock time, and no bar is given a trade date it does not have. A minute after an
+ * early close keeps its trade date and is not dropped here.
+ * @param {Object<string, Array<{time: number}>>} minuteBars the bars of each contract, changed in place
+ * @param {Object} calendar the root's `reconciledCalendar`
+ * @returns {number}
+ */
+function dropOutsideSession(minuteBars, calendar) {
+    let dropped = 0;
+    for (const [symbol, rows] of Object.entries(minuteBars)) {
+        const kept = rows.filter((r) => {
+            const date = tradeDate(r.time);
+            return date !== null && !calendar.isClosed(date);
+        });
+        dropped += rows.length - kept.length;
+        if (kept.length) minuteBars[symbol] = kept;
+        else delete minuteBars[symbol];
+    }
+    return dropped;
+}
+
+/**
  * Load the range through the guard, check the calendar, schedule the held contract, build the series and cut its
  * offset to whole ticks. `rollOpens` holds the prices each roll is booked at: the new contract's first open at or
  * after the roll, and the old contract's open in that minute or before it (its reference close when it has none).
@@ -281,15 +308,22 @@ function loadSeries({dataset, root, from, to, setups = false, recordsDir}) {
         // One push per row: a spread of a contract's rows would pass more arguments than a call takes
         for (const r of rows) all.push(r);
     }
-    const sessions = observedSessions(all);
-    if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
+    const read = observedSessions(all);
+    if (read.length === 0) throw new FuturesRunError(`No ${root} bar in the range`, 'NO_DATA');
     const table = expectedDayTable(new Date(from).getUTCFullYear(), new Date(to).getUTCFullYear(), root, overlay);
-    assertReconciled(reconcile(completeSessions(sessions, from, to), table));
-    const missing = missingWeekdays(sessions, table, from, to);
+    assertReconciled(reconcile(completeSessions(read, from, to), table));
+    const missing = missingWeekdays(read, table, from, to);
     if (missing.length) {
         throw new FuturesRunError(`CME calendar does not reconcile with the data: no bars and not in the table ` +
             `on ${missing.join(', ')} (before the first or after the last trade date with bars)`, 'CALENDAR');
     }
+    // Every bar that belongs to no session is dropped here, before the schedule, the series and the engine, and
+    // counted (issue #593): the same rule for every window, the holdout's included
+    const outsideSessionDropped = dropOutsideSession(minuteBars, reconciledCalendar(read, root, {from, to, overlay}));
+    all.length = 0;
+    for (const rows of Object.values(minuteBars)) for (const r of rows) all.push(r);
+    const sessions = outsideSessionDropped ? observedSessions(all) : read;
+    if (sessions.length === 0) throw new FuturesRunError(`No ${root} bar of a session in the range`, 'NO_DATA');
     const volumes = {};
     for (const b of all) {
         const date = tradeDate(b.time);
@@ -313,6 +347,7 @@ function loadSeries({dataset, root, from, to, setups = false, recordsDir}) {
     aligned.rollOpens = rollOpens(aligned, minuteBars);
     aligned.schedule = schedule;
     aligned.facts = Object.fromEntries(contracts.map((c) => [c.symbol, c.facts]));
+    aligned.outsideSessionDropped = outsideSessionDropped;
     aligned.gapSetups = setups && hasGapSetups(root) ?
         gapSetups(aligned, root, reconciledCalendar(sessions, root, {from, to, overlay})) : new Map();
     return aligned;
@@ -577,6 +612,8 @@ function summarise(connector) {
         schedule_rolls: s.schedule ? s.schedule.rolls.map((r) => Object.assign({}, r)) : [],
         // The roll reference rule and its fallbacks over the whole loaded series (issue #555); dates and counts only
         roll_reference: s.rollReference ? JSON.parse(JSON.stringify(s.rollReference)) : null,
+        // The 1-minute bars of this root dropped before the engine because they belong to no session (#593); a count
+        outside_session_dropped: s.outsideSessionDropped || 0,
     };
 }
 

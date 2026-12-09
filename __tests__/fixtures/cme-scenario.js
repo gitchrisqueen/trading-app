@@ -68,11 +68,14 @@ function rthBar(date, minute, price) {
  * (the scenario's own trade date, 2024-01-10, then has its close, so a window can hold that day's daily point).
  * `root` writes the scenario on NQ or GC instead (see ROOTS; the default ES is unchanged), and `shift` adds that much
  * to every price of every contract (the roll's gap stays -2.5). `settlements` (ES only) are settlement rows
- * `{symbol, sessionDate, price, flags}` written to settlements.csv (issue #555); the default is none.
+ * `{symbol, sessionDate, price, flags}` written to settlements.csv (issue #555); the default is none. `extraBars`
+ * (`{symbol, time}`, symbol ESZ3 or ESH4, time in epoch ms) adds one boring bar of that contract at that minute,
+ * wherever it falls (issue #593: a minute that belongs to no session); the default is none, and then nothing else
+ * changes.
  * @returns {{dataset: string, scenario: Object, from: string, to: string, need: number}}
  */
 function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], start, closeDates = [], rth = false,
-    root = 'ES', shift = 0, settlements = []} = {}) {
+    root = 'ES', shift = 0, settlements = [], extraBars = []} = {}) {
     const s = scenario();
     const need = warmupStart(s.replayFrom, timeframes, HistoricalDataConnector.VENUES.cme);
     const holidays = new Set(expectedDayTable(2023, 2024).filter((e) => e.kind === 'holiday').map((e) => e.date));
@@ -98,6 +101,11 @@ function writeCmeScenario(outDir, {timeframes = TIMEFRAMES, skipDates = [], star
     for (const b of s.bars) bars.ESH4.push(Object.assign({}, b, {open: b.open + BASIS, high: b.high + BASIS,
         low: b.low + BASIS, close: b.close + BASIS}));
     for (const date of closeDates) bars.ESH4.push(closeBar(date, 100 + BASIS, 20));
+    for (const {symbol, time} of extraBars) {
+        const price = symbol === 'ESH4' ? 100 + BASIS : 100;
+        bars[symbol].push({time, open: price, high: price + 1, low: price - 1, close: price, volume: 1});
+        bars[symbol].sort((a, b) => a.time - b.time);
+    }
     if (root !== 'ES') return writeOtherRoot(outDir, bars, ROOTS[root], shift, s, need);
     const defs = new Map(Object.keys(IDS).map((symbol) => [IDS[symbol], {symbol, instrumentId: IDS[symbol],
         root: symbol.slice(0, 2), expirationMs: EXPIRY[symbol], tickSize: '0.25',
