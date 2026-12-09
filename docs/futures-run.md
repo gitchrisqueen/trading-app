@@ -472,6 +472,62 @@ zero return on every weekend and holiday, about 365 points a year against sqrt(2
 - `riskbar-read.readRun` reads a futures run: the run's hashes and its dataset manifest are verified (the dataset folder
   of `cmeFutures`, not a `data.manifest`), and the marks are the held contract's raw bars, as the report's are.
 
+## Timing the score and the holdout on a synthetic set (issue #570)
+
+The pre-registered configs are flat on a synthetic set that has no edge, and a flat fold writes no test run, so the
+doubled-cost command refuses and the score has nothing to read. `src/backtest/syntheticfutures.js` (command:
+`scripts/backtest/synthetic-futures.js`) writes a seeded, deterministic ES, NQ and GC set that the `ota` rules trade
+(synthetic only: a random walk, no edge, every candidate loses; contract specs from CME's published pages, cited in the
+file; the session calendar is the repository's own, so the output follows the calendar table of the commit that wrote it).
+To time a run:
+
+1. `NODE_OPTIONS=--max-old-space-size=12000 node scripts/backtest/synthetic-futures.js <dataset> --root ES,NQ,GC`
+   writes the pre-registered window (2018-12-01 to 2026-12-07) in about 2 minutes, 1.4 GB on disk. It needs a host
+   with about 14 GB of free memory for the heap and 2 GB of free disk. Add the empty calendar
+   overlay (`{"format": "cme-calendar-overlay/1", "entries": []}`) beside it, and in a scratch records store.
+2. Copy the six configs outside the repository. Rename the family to `timing-<cell>` and use `timing-` ids and writers,
+   never `fsd-`. Set `minTrainTrades` to 1 and `minTrainExpectancyR` to -1000 so the folds select and trade. Point
+   `cmeFutures.dataset` at the synthetic set. Never edit `backtests/futures-sd/`.
+3. Run from a throwaway checkout, with `FUTURES_RECORDS_DIR` naming a throwaway records store (a futures run writes its
+   trials to the store, never to `eval/trials/`). Run serially under `systemd-run --user --scope -p MemoryMax=8G
+   -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h /usr/bin/time -v <command>`, with 24 h for a walk-forward and 4 h
+   for every other command, as the pre-registration's caps. Time the walk-forward, its doubled-cost run, `npm run
+   backtest:baselines` on each test run, the score and the holdout. For the holdout, make two edits in the throwaway
+   checkout only, never in the repository: in `src/backtest/futuresholdout.js`, change the value of `APPROVAL_ID` to a
+   synthetic id such as `timing-synthetic-holdout` (the scratch freeze block of the pre-registration names it: never the
+   real id), and in `checkScore` of the same file make the three pass checks that follow `pooledFailed` (the
+   `SCORE_FAILED` check on `verdicts.pooled`, the `SCORE_A8_FAILED` check on `verdicts.a8` and the final `SCORE_FAILED`
+   check on `status`, `passes`, `failed` and `verdicts.decides`) refuse only `status === 'input_error'`, because a set
+   with no edge fails them. Commit both edits and the freeze block in the checkout before the walk-forwards, so its
+   trial code is the frozen code. Trash the checkout, the store and the data.
+
+Measured on 2026-12-08 and 2026-12-09 on a shared host (load 1 to 10 while they ran), once, not reproduced by CI. Every
+figure is from synthetic data and relaxed thresholds, so it is an upper-bound projection of work, not a prediction for
+real data (real data has fewer trades per fold, or more; its figures will differ):
+
+| Step | Wall time | How |
+|---|---|---|
+| ES hourly walk-forward (22 folds, 110 runs, 1,170 test trades) | 3:50:09 | measured, peak 1.45 GB |
+| ES hourly doubled-cost run (22 runs) | 0:07:50 | measured |
+| ES daily walk-forward (22 folds, 110 runs) | 2:27:35 | measured, peak 1.14 GB |
+| ES daily doubled-cost run | 0:06:04 | measured |
+| NQ hourly, GC hourly, NQ daily, GC daily (each with its doubled-cost run) | 3.7 h, 3.8 h, 2.7 h, 2.7 h | projected: the ES time of the same timeframe times the ratio of that cell's 3-fold walk-forward to ES's (0.93, 0.95, 1.04, 1.06) |
+| The six walk-forwards and doubled-cost runs | about 19.4 h of one core | 3.97 + 2.56 measured, 12.9 projected |
+| `npm run backtest:baselines`, one test run | about 7 s | measured on 24 runs; 132 runs, about 15 minutes |
+| `npm run eval:futures-score`, six cells, 1 fold, on the commit before #572 | 2:46 | measured |
+| `npm run eval:futures-score`, six cells, 3 folds, on the commit before #572 | 8:08 | measured |
+| `npm run eval:futures-score`, six cells, 1 fold, on the commit of this change | 2:25 | measured |
+| `npm run eval:futures-score`, 22 folds | about 59 minutes | projected: the line through the two runs on the commit before #572 (5 s plus 161 s a fold) |
+| `npm run eval:futures-holdout`, six cells, one-fold score | 9:57, peak 1.6 GB | measured; about 7.5 minutes of it is the replay of the holdout window |
+| `npm run eval:futures-holdout`, 22 folds | about 67 minutes | projected: the replay, plus the score's recompute (gate item 9) at 22 folds |
+
+Score plus holdout: about 59 + 67 = 126 minutes (2.1 h), or about 2.4 h with the baselines, against the 3 h target. It
+fits, with 0.6 h to spare. The score's B2 and B3 take under 0.2 s at full size (measured on random weekly series); the
+time is the reading of the test-window bars and the ledger, which grow with the folds. The 22-fold figures assume that
+growth is linear: the 3-fold run took 2.94 times the 1-fold run (3 if linear), and a superlinear part would not show
+at three folds. The 1-fold run on the commit of this change took 13 % less than on the commit before #572, so 59
+minutes is the safer side; 22 times that run is 53 minutes. The holdout command's own 4 h cap is not near. No cap was changed.
+
 ## Not done here
 
 - The random-entry baselines of a futures run are made
