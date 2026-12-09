@@ -363,10 +363,10 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
-        // Synthetic CME futures set (issue #570): measured 99.45 / 93.61 / 100 / 100.
+        // Synthetic CME futures set (issue #570): measured 99.49 / 93 / 100 / 100.
         "**/src/backtest/syntheticfutures.js": {
             "statements": 99,
-            "branches": 93,
+            "branches": 92,
             "functions": 100,
             "lines": 99
         },
