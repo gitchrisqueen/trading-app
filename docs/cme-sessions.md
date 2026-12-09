@@ -21,6 +21,12 @@ they read no data. The read guard belongs to the data part (#423).
   UTC hour edges in both seasons and a bucket never spans the break. The `1440` bar is one per trade date, with
   `time` the session open and `closeTime` its close, so it is not a UTC-day bar and it is 23 hours long (less on an
   early close). A minute outside its session is returned in `outside`, never used and never dropped silently.
+- `sessionBucket(time)`, the `1D` bucket rule of the `cme` venue, throws for a minute with no trade date. The futures
+  run never hands it one: before any bar reaches the engine it drops, and counts in `futures.outside_session_dropped`,
+  every 1-minute bar that belongs to no session, meaning one with no trade date (the break, the weekend) or one whose
+  trade date the reconciled calendar has the root closed all day (a holiday full close). The rule reads the trade date
+  and the calendar, not clock times, invents no trade date, leaves minutes after an early close as they are, and is
+  the same in the research and holdout windows ([futures-run.md](futures-run.md), "What the run does", step 4).
 - Gaps are kept. A bar opens at its first trade and is never filled from the previous close. A bucket short of minutes
   is `incomplete`; inside a session that is normal, because a minute with no trade prints no record.
 
