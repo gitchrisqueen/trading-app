@@ -298,7 +298,7 @@ already posted on their issues:
 
 | Change | Where | Ruling | Issue, PR |
 |---|---|---|---|
-| P7 worded as the spec: the stack's current outer zone | Section 3 | 2026-12-08 (wording only: PR #455, merged 04:26 UTC, matched the spec text to the code's rule; no rule changed) | #445, PR #455 |
+| P7 worded as the spec: the stack's current outer zone | Section 3 | 2026-12-08 12:25 UTC, ruling 269 (wording only: PR #455, merged 04:26 UTC, matched the spec text to the code's rule; no rule changed) | #445, PR #455 |
 | P13: STRONGUP and STRONGDOWN count; new P23: late open | Sections 2, 3 | 2026-12-08 04:17 UTC, ruling 269 | #457, PR #460 |
 | A gap needs a whole prior RTH and the prior-close bar; `maxMissingMinutes` 0 per root | Section 2 | 2026-12-08 | #513, PR #516 |
 | Session closes from CME documents or the rule; private calendar overlay | Section 2 | 2026-12-08, rulings 269 and 293 | #571, PR #578 |
