@@ -303,7 +303,7 @@ where it says so) or the owner's own numbered ruling:
 | The run plan: serial, wrapper, quiet window, disk check, records store | Section 6 | 2026-12-08 20:57 UTC, ruling 269 | #528, PR #567 |
 | Doubled-cost re-runs get the 24 h walk-forward cap; the score and every other command keep 4 h | Section 6 | 2026-12-09 00:17 UTC | #528 |
 | The holdout command keeps its 4 h cap, from the synthetic score and holdout timing | Section 6 | 2026-12-09 00:17 UTC | #570, PR #585 |
-| The records store is backed up after every store commit | Sections 6, 7 | Ruling 297 (3), 2026-12-09 | #580, PR #581 |
+| The records store is backed up after every store commit | Section 6 | Ruling 297 (3) | #580, PR #581 |
 | The freeze block also lists the merge commits of the code controls | Section 10 | 2026-12-09 00:17 UTC | #418 |
 | The holdout re-run rule replaces "never a second attempt" | Section 7 | 2026-12-08, ruling 269 | #441, #524, #541 |
 | The threat model | Section 7 | 2026-12-08 17:04 UTC | #541, #551 |
