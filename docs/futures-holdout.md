@@ -84,9 +84,39 @@ writes `<store head>.reduced.bundle` instead: the small records plus `records-di
 public hash file's format), without the bulk run folders, and its output says so. Running it again for the same head
 is a no-op when the sha256 is the same. A backup is never a git remote of the store, and it is never put in this
 repository. The refusals are `BACKUP_DIR_MISSING`, `BACKUP_DIR_MODE`, `BACKUP_DIR_INSIDE_REPO` and
-`BACKUP_DIR_INSIDE_STORE` for the folder, `BACKUP_EXISTS_DIFFERENT` (a backup of this head exists with another sha256:
-it is left alone), `BACKUP_BUNDLE_FAILED`, `BACKUP_VERIFY_FAILED` and `BACKUP_MISMATCH` (the bytes read back do not
-have the sha256 written; nothing is removed), plus the store's own codes below.
+`BACKUP_DIR_INSIDE_STORE` for the folder, `BACKUP_EXISTS_DIFFERENT`, `BACKUP_BUNDLE_FAILED`,
+`BACKUP_VERIFY_FAILED` and `BACKUP_MISMATCH`, plus the store's own codes below. The messages never print git's own
+text, because it can name folders. Run it as the user who owns the folder, one run at a time.
+
+**Check a backup, and restore from it.** In `<backup-dir>`, with `<head>` the store head in the file name:
+
+```bash
+sha256sum -c <head>.bundle.sha256     # the bundle is the one that was written
+git bundle verify <head>.bundle       # git can read it and it is complete
+git clone <head>.bundle <new-store> && chmod 700 <new-store>
+git -C <new-store> rev-parse HEAD     # prints <head>
+```
+
+A `<head>.reduced.bundle` restores one snapshot commit only: the small records, `records.salt` and
+`records-digests.sha256`, with no history and without `walkforward/`, `runs/` and `fsd-logs/`. It cannot rebuild the
+full store. The restored store has a remote named `origin` (the bundle): run `git -C <new-store> remote remove origin`
+before any records command, which refuses a store with a remote (`RECORDS_HAS_REMOTE`).
+
+**When the backup refuses.** On every refusal below the new bundle is not kept and a `.partial` file is removed; only
+the files named stay on disk.
+- `BACKUP_BUNDLE_FAILED`, `BACKUP_VERIFY_FAILED`: nothing is left in `<backup-dir>`. Check the free space of
+  `<backup-dir>` (and of the temporary folder for the reduced bundle) and run `git -C <records-dir> fsck`; then run the
+  command again.
+- `BACKUP_EXISTS_DIFFERENT`: a backup of this head is already there with another sha256, a different `.sha256` file or
+  a link in place of the bundle, and it is untouched. Git does not promise the same bundle bytes on every host or git
+  version, so this can happen with no fault. Run the check above on the existing files: if both pass, keep them and
+  stop (the head is backed up). If one fails, `trash` the bundle and its `.sha256` file, then run the command again.
+- `BACKUP_MISMATCH`: the file written does not read back with its sha256. Both files stay. Check the disk, `trash` the
+  bundle and its `.sha256` file, run the command again.
+
+Retention: nothing is pruned. Each store head adds one bundle, up to about 200 MB, and the owner removes old ones with
+`trash`. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
+the owner clears it with `trash` on the `records-backup-*` folders in the temporary folder.
 
 **The checks.** Before anything is read or written, every command checks the store's shape and refuses with its own
 code: `RECORDS_DIR_MISSING` (not named, or no such folder), `RECORDS_DIR_MODE` (not 0700), `RECORDS_DIR_INSIDE_REPO`

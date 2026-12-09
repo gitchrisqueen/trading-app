@@ -279,17 +279,38 @@ describe('what the backup refuses', () => {
         const pub = keep(makePublicRepo());
         const dest = makeBackupDir();
         const clean = records.checkClean(store, {repoRoot: pub});
+        // The stderr names the folders: no message may carry it
+        const leaky = `fatal: cannot write ${dest}/${head}.partial in ${store} (${os.tmpdir()})`;
         const failing = (word) => jest.spyOn(records, 'checkClean').mockReturnValue(Object.assign({}, clean, {
             git: (args) => {
-                if (args.includes(word)) throw Object.assign(new Error('boom'), {stderr: 'fatal: boom\nmore'});
+                if (args.includes(word)) throw Object.assign(new Error(leaky), {stderr: leaky});
                 return clean.git(args);
             },
         }));
+        const messageOf = (fn) => {
+            try {
+                fn();
+            } catch (error) {
+                return `${error.code}: ${error.message}`;
+            }
+            return 'ok';
+        };
         failing('create');
-        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub}))).toBe('BACKUP_BUNDLE_FAILED');
+        const bundleMessage = messageOf(() => backup.backupStore(store, dest, {repoRoot: pub}));
+        expect(bundleMessage).toMatch(/^BACKUP_BUNDLE_FAILED: /);
         jest.restoreAllMocks();
         failing('verify');
-        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub}))).toBe('BACKUP_VERIFY_FAILED');
+        const verifyMessage = messageOf(() => backup.backupStore(store, dest, {repoRoot: pub}));
+        expect(verifyMessage).toMatch(/^BACKUP_VERIFY_FAILED: /);
+        for (const message of [bundleMessage, verifyMessage]) {
+            for (const real of [dest, store, os.tmpdir(), 'cannot write']) expect(message).not.toContain(real);
+        }
+        // Nor does the command's output
+        const out = [];
+        expect(recordsCli.run(['--records-dir', store, '--backup', dest], (m) => out.push(m), {repoRoot: pub}))
+            .toBe(1);
+        expect(out.join('\n')).not.toContain(dest);
+        expect(out.join('\n')).not.toContain(store);
         jest.restoreAllMocks();
         // A bundle that does not list the store head is refused too
         jest.spyOn(records, 'checkClean').mockReturnValue(Object.assign({}, clean, {

@@ -119,12 +119,10 @@ function bundleStore(store, file) {
         store.git(['-c', 'pack.threads=1', 'bundle', 'create', '-q', file, '--all']);
     } catch (error) {
         dropFile(file);
-        fail('BACKUP_BUNDLE_FAILED', `git could not bundle the records store: ${firstLine(error)}`);
+        fail('BACKUP_BUNDLE_FAILED', 'git could not bundle the records store (git\'s message is withheld: it can ' +
+            `name folders): check the disk space and run git fsck in the store (${DOCS})`);
     }
 }
-
-const firstLine = (error) => String((error && (error.stderr || error.message)) || error).trim().split('\n')[0]
-    .slice(0, 200);
 
 /**
  * The reduced bundle: one commit with every tracked file outside BULK plus DIGESTS_FILE, built in a scratch folder
@@ -152,7 +150,8 @@ function bundleReduced(store, file) {
     } catch (error) {
         dropFile(file);
         if (error instanceof records.RecordsStoreError) throw error;
-        fail('BACKUP_BUNDLE_FAILED', `git could not bundle the reduced snapshot: ${firstLine(error)}`);
+        fail('BACKUP_BUNDLE_FAILED', 'git could not bundle the reduced snapshot (git\'s message is withheld: it ' +
+            `can name folders): check the disk space of the temporary folder (${DOCS})`);
     } finally {
         fs.rmSync(scratch, {recursive: true, force: true});
     }
@@ -166,7 +165,8 @@ function verifyBundle(store, file, expectHead) {
             throw new Error('the bundle does not list the store head');
         }
     } catch (error) {
-        fail('BACKUP_VERIFY_FAILED', `git bundle verify refused the backup: ${firstLine(error)}`);
+        fail('BACKUP_VERIFY_FAILED', 'git bundle verify refused the new backup (git\'s message is withheld: it can ' +
+            `name folders): nothing was kept; check the disk space and run git fsck in the store (${DOCS})`);
     }
 }
 
@@ -204,8 +204,8 @@ function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES}) {
             const same = isFile(final) && fileSha256(final) === sha256;
             if (!same || (existing.length === 2 && !(isFile(sidecar) && fs.readFileSync(sidecar, 'utf8') === text))) {
                 fail('BACKUP_EXISTS_DIFFERENT', `A backup of store head ${store.head} already exists with another ` +
-                    `sha256 (or without its .sha256 file): it is left alone; do not overwrite it, compare the two ` +
-                    `by hand (${DOCS})`);
+                    `sha256, a different .sha256 file or a link in place of the bundle: the existing files are left ` +
+                    `alone and the new bundle was not kept; check the existing backup (${DOCS})`);
             }
         }
         const written = !isFile(sidecar);
@@ -214,7 +214,7 @@ function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES}) {
         fs.chmodSync(final, 0o600);
         if (fileSha256(final) !== sha256 || fs.readFileSync(sidecar, 'utf8') !== text) {
             fail('BACKUP_MISMATCH', `The backup ${file} does not have the sha256 written for it: nothing was ` +
-                `removed; check the disk, then compare the files by hand (${DOCS})`);
+                `removed; check the disk, then follow the recovery steps (${DOCS})`);
         }
         return {head: store.head, file, sha256, reduced, written};
     } finally {
