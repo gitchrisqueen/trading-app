@@ -18,7 +18,9 @@
 #           and only then moves it to out/dashboard.json, which must be a regular file. A real run first refuses
 #           when it can write the checkout or in/, see the home folder's .config, or read the environment or root of
 #           any other process: the export is then isolated from the checkout, the bus and the network only, not from
-#           its user's other files and processes, and must run under its own account (site/README.md).
+#           its user's other files and processes, and must run under its own account (site/README.md). Ruling 297
+#           accepts that risk on one host by a switch, DASHBOARD_EXPORT_ISOLATION (below). With or without it, the
+#           export refuses GH_TOKEN, GITHUB_TOKEN or any variable whose name holds TOKEN, set in its environment.
 #   push    (credential, network, no node) refuses unless out/dashboard.json is a regular file (not a symlink, nor
 #           in a symlinked out/) newer than this run's in/fetched, which is at most an hour old; commits the file
 #           as the only file of a new parentless commit, so the public branch never keeps old data; pushes that
@@ -43,6 +45,10 @@
 #   DASHBOARD_TESTNET_LOG      the carry testnet order log                    } read only  }
 #   DASHBOARD_DENYLIST         the private denylist (sha256 lines, docs/dashboard.md)      }
 #   DASHBOARD_NODE             the absolute path of node (default: node on PATH)           }
+#   DASHBOARD_EXPORT_ISOLATION export only, from the export unit's own EnvironmentFile: the value
+#                              not-in-force-accepted-ruling-297 lets a real export run where the isolation check above
+#                              fails, and prints one WARN line every run; any other value, or the switch in the fetch
+#                              or push stage, is a usage error (ALERT, exit 2)
 #   DASHBOARD_GH               the absolute path of gh (default: gh on PATH)   } fetch and push only
 #   GH_TOKEN                   the credential; needed without --dry-run        }
 #   DASHBOARD_NOW              tests only, with --dry-run: the clock, as an ISO time
@@ -103,6 +109,19 @@ main() {
     # The window comes first, on the path every stage and both modes share.
     in_window && { alert 'inside the 07:50-08:15 UTC decision window (or no clock), nothing run' \
         'run it after 08:15 UTC; the timer runs at 08:35 and 20:35 UTC'; return 1; }
+
+    # The acknowledged-risk switch (ruling 297) is the export stage's alone: fetch and push hold the credential.
+    local isolation="${DASHBOARD_EXPORT_ISOLATION:-}"
+    if [ -n "$isolation" ]; then
+        [ "$stage" = 'export' ] || { alert "DASHBOARD_EXPORT_ISOLATION is set in the $stage stage, nothing run" \
+            "set it only in the export unit's own EnvironmentFile, $again"; return 2; }
+        local accepted='not-in-force-accepted-ruling-297'
+        if [ "$isolation" != "$accepted" ]; then
+            alert 'DASHBOARD_EXPORT_ISOLATION is not the value ruling 297 names, nothing run' \
+                "set it to $accepted in the export unit's own EnvironmentFile, or remove it, $again"
+            return 2
+        fi
+    fi
 
     # Configuration.
     local commit="${DASHBOARD_REVIEWED_COMMIT:-}" state="${DASHBOARD_STATE_DIR:-}" node="${DASHBOARD_NODE:-node}" v
@@ -200,6 +219,17 @@ stage_export() {
     local candidate="$out/candidate.json" rc=0
     rm -f -- "$out/dashboard.json" "$candidate" ||
         { alert 'out/ could not be cleared' "check DASHBOARD_STATE_DIR, $again"; return 1; }
+    # No token, whatever the switch says: GH_TOKEN, GITHUB_TOKEN, or any exported variable whose name holds TOKEN in
+    # any case. Names only are listed; no value is printed.
+    [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || { alert 'a GitHub token is set in the export stage, nothing run' \
+        'remove the token source from the export unit'; return 1; }
+    local names name
+    names="$(compgen -e)" || { alert 'the environment could not be listed, nothing run' "check bash, $again"
+        return 1; }
+    for name in $names; do
+        [[ "${name^^}" != *TOKEN* ]] || [ -z "${!name:-}" ] || { alert "$name is set in the export stage, nothing run" \
+            "remove it from the export unit's environment, $again"; return 1; }
+    done
     # True when this process can read the environment or the root of another process. It runs in this shell, with
     # no child, so every other numeric entry is another process.
     reaches_others() {
@@ -216,14 +246,21 @@ stage_export() {
     }
     if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||
         [ -e "${HOME:-/}/.config" ] || reaches_others; }; then
-        alert "the export can write the checkout or in/, or reach its user's other files and processes, nothing run" \
-            'it is isolated from the bus and network only: run it under its own account as site/README.md says'
-        return 1
+        # Ruling 297's switch skips only this refusal; main has checked its value.
+        if [ -z "$isolation" ]; then
+            local why="the export can write the checkout or in/, or reach its user's other files and processes"
+            alert "$why, nothing run" \
+                'it is isolated from the bus and network only: run it under its own account as site/README.md says'
+            return 1
+        fi
     fi
     [ -d "$root/.git" ] || { alert 'the checkout is not a plain clone' 'clone the repository afresh'; return 1; }
     fetched_ok || return 1
-    [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || { alert 'a GitHub token is set in the export stage, nothing run' \
-        'remove the token source from the export unit'; return 1; }
+    # WARN, not ALERT: the run goes on, and a line that starts with ALERT means a failed run that published nothing.
+    if [ -n "$isolation" ]; then
+        printf '%s %s\n' 'WARN dashboard | export isolation is not in force (ruling 297): it runs with its' \
+            "user's files and processes visible" >&2
+    fi
     (cd "$root" && env -u GH_TOKEN -u GITHUB_TOKEN "$node" scripts/dashboard/export.js \
         --paper-ledger "$DASHBOARD_PAPER_LEDGER" --watch-status "$DASHBOARD_WATCH_STATUS" \
         --testnet-log "$DASHBOARD_TESTNET_LOG" --issue418-json "$in/issue418.json" \
