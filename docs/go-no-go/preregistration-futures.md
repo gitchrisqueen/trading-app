@@ -14,14 +14,20 @@ documented strategy scored above 0 ([go/no-go results](../reports/2026-12-05-go-
 
 **How this document is frozen.** It is the text of the test. A separate, later PR (the **freeze PR**) adds the freeze
 block of section 10, after the engine and scoring code of section 6 ("Prerequisites") has merged, exactly as the
-go/no-go test was frozen in its own PR. The freeze PR adds that block and changes no other line of this document. Any
-other change after the freeze invalidates the test.
+go/no-go test was frozen in its own PR. The first freeze PR (#591) added that block and changed no other line of this
+document. Any other change after the freeze invalidates the test, except the second amendment and the re-freeze below,
+which the coordinator ruled after the first run attempt and before any statistic (section 6, "The first run attempt and
+the second amendment").
 
-**Amended before the freeze.** One amendment PR, merged before the freeze PR, wrote into this text every coordinator and
-owner ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the research-window data had been
-read for data checks only (calendar, specifications, roll anchors, missing minutes, roll references, the GC start), each
-result kept privately (Databento licence; rulings 292 and 293). No holdout bar had been read, and no strategy result of
-any S/D configuration on real ES, NQ or GC data existed (the timing runs of #528 and #570 used synthetic data).
+**Amended before the freeze.** The first amendment PR (#587), merged before the first freeze PR, wrote into this text
+every coordinator and owner ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the
+research-window data had been read for data checks only (calendar, specifications, roll anchors, missing minutes, roll
+references, the GC start), each result kept privately (Databento licence; rulings 292 and 293). No holdout bar had been
+read, and no strategy result of any S/D configuration on real ES, NQ or GC data existed (the timing runs of #528 and
+#570 used synthetic data). The first run attempt then stopped on an engine error in its first cell's first training
+window, before any metric; while finding the cause, the operator read a few engine event lines of that real-data
+training window (refused brackets and loss-streak pauses), and no metric. The second amendment and the re-freeze PR
+followed, before any statistic existed (section 6). No holdout bar has been read.
 
 Words used below. A **cell** is one instrument with one preset: ES, NQ and GC with `daily` and `hourly` make six. A
 **parameter set** is one row of the grid of section 3. **OOS** is a cell's stitched test windows (section 4).
@@ -165,17 +171,18 @@ coordinator rulings of 2026-12-08 on #457):
 P18 0.1 (every T28a default); c02 P3 6 with 0.25; c03 P3 3 with 0.1; c04 P3 3 with 0.25. Each config sets
 `maxCandidates` 4, so a config cannot grow without failing the command.
 
-**Trials this implies.** Each cell's walk-forward trains all 4 sets in each of its 22 folds: 6 x 4 x 22 = 528
-training runs, plus at most 6 x 22 = 132 test runs and at most 132 doubled-cost test runs. As go/no-go section 4 B1
-counts them (one configuration per family, strategy, parameter set and fold layout), the six selection walk-forwards
-are **24 configurations**, and every doubled-cost and holdout run adds its own. The selection rule handles that count
-in four places, all fixed here: (1) inside a fold, a set is chosen on training trades only and judged only on the next
-test window, so the OOS record never saw its own selection; (2) the deflated Sharpe ratio (B1) takes N from the whole
-ledger, every BTC family included (110 distinct configurations at the go/no-go freeze, more since), plus these 24, so
-N errs high; (3) the probability of backtest overfitting (B2) measures what choosing among the 4 sets costs; (4)
-the SPA test (B3) compares the result with random entries. A grid of 4 rather than 8 or 18 keeps the selection's own
-optimism small. Only one decision is taken on the pooled result (section 6), so the six cells are not six chances to
-pass.
+**Trials this implies.** Each cell's walk-forward trains all 4 sets in each of its 22 folds: 6 x 4 x 22 = 528 training
+runs, plus at most 6 x 22 = 132 test runs and at most 132 doubled-cost test runs. As go/no-go section 4 B1 counts them
+(one configuration per family, strategy, parameter set and fold layout), the six selection walk-forwards are **24
+configurations**, and every doubled-cost and holdout run adds its own. The selection rule handles that count in four
+places, all fixed here: (1) inside a fold, a set is chosen on training trades only and judged only on the next test
+window, so the OOS record never saw its own selection; (2) the deflated Sharpe ratio (B1) takes N from the whole ledger,
+every BTC family included (110 distinct configurations at the go/no-go freeze, more since), plus these 24, plus 1 for
+the failed trial of the first run attempt (section 6), which go/no-go B1 counts as its own configuration because every
+failed run does, so N errs high; (3) the probability of backtest overfitting (B2) measures what choosing among the 4
+sets costs; (4) the SPA test (B3) compares the result with random entries. A grid of 4 rather than 8 or 18 keeps the
+selection's own optimism small. Only one decision is taken on the pooled result (section 6), so the six cells are not
+six chances to pass.
 
 **Already seen.** No ES, NQ or GC result of any S/D configuration exists. The BTC results were known when this grid was
 chosen: every BTC training score of the documented strategy was below 0 for both stop buffers. The two values of P18
@@ -188,7 +195,10 @@ offered in #457; it records no reason for the margin over rule 5.6's 08:31 CT fi
 data. No count of the dates P23 excludes was seen when it was ruled; any later count is kept privately (rulings 292 and
 293). The start contract rule (section 2, #560) came from a synthetic timing run and was then checked on research-window
 data. These checks compared prices, volumes or dates of the data with exchange rules; none computed a zone, setup, trade
-or return.
+or return. The first run attempt (section 6, "The first run attempt and the second amendment") produced no metric, R
+or trade figure; the operator saw only a few engine event lines of its first training window (refused brackets and
+loss-streak pauses). Nothing in this document was set or changed from them: the second amendment changes the run ids
+and drops bars that belong to no session, a rule keyed on the trade date and the calendar alone.
 
 ## 4. Selection
 
@@ -286,9 +296,10 @@ before the freeze, made while no trial of a `fsd-` family exists in the ledger. 
 trials. Before the freeze, 11 uncommitted scratch ledgers held fsd- trial lines from synthetic-data timing runs only. No
 real-data fsd- trial existed. They were trashed on 2026-12-08 21:22 UTC; a hash manifest is kept privately. (Coordinator
 ruling of 2026-12-08 21:22 UTC, quoted in the [ruling index on #418][ruling-index].) Master's `eval/trials` held 0
-`fsd-` lines at 5da4e69, the master commit this amendment last merged (`git grep -c fsd- origin/master -- eval/trials`
-printed no file), and again at 27dafc5, the master commit the second amendment branches from. Since #572 an `fsd-` trial
-cannot be written to this repository's ledger at all (`PRIVATE_LEDGER`); it goes to the records store (section 7).
+`fsd-` lines at 5da4e69, the master commit the first amendment last merged (`git grep -c fsd- origin/master --
+eval/trials` printed no file), and again at 27dafc5, the master commit the second amendment branches from. Since #572 an
+`fsd-` trial cannot be written to this repository's ledger at all (`PRIVATE_LEDGER`); it goes to the records store
+(section 7).
 
 **The first run attempt and the second amendment** (coordinator rulings of 2026-12-09 14:49, 14:52 and 15:37 UTC, under
 ruling 269, quoted in the [ruling index on #418][ruling-index]; #593, PR #594). Written before any statistic of the test
@@ -296,9 +307,9 @@ exists:
 
 1. **What happened.** The first run attempt, at run commit afbaad6 (freeze PR #591's merge; frozen commit 9c75455),
    stopped on an engine error 19 seconds into its first cell, `fsd-es-daily-a1`, at that cell's first training window,
-   before any statistic was produced. A real 1-minute bar that belongs to no Globex session reached the engine's trade-date daily bucket
-   (`sessionBucket`), which threw. The run stopped there, as its driver was built to: no other cell started, no
-   walk-forward or doubled-cost run finished, and no metric, R or trade figure was written or printed.
+   before any statistic was produced. A real 1-minute bar that belongs to no Globex session reached the engine's
+   trade-date daily bucket (`sessionBucket`), which threw. The run stopped there, as its driver was built to: no other
+   cell started, no walk-forward or doubled-cost run finished, and no metric, R or trade figure was written or printed.
 2. **The failed trial is disclosed and counts.** That cell's ledger holds one trial for it, started and then failed,
    with no metric and no R. The line stays in the private ledger in the records store and counts toward N (B1). The
    `fsd-es-daily-a1` folder stays in the store.
@@ -314,7 +325,9 @@ exists:
    for the research and holdout windows: there is no window-specific branch
    ([futures-run.md](../futures-run.md), "What the run does", step 4). It is a code control in the table below.
 6. **A smoke test before the re-run.** A real-data smoke test of every cell's fold loads and session mapping, with no
-   strategy evaluation, passed; detail kept privately.
+   strategy evaluation, passed; detail kept privately. It loaded research-window bars only, every range ending before
+   2025-12-01 00:00 UTC, through the read guard with no approval id. Such a read writes no access-log line, and no
+   holdout bar was read, so item 9 holds.
 7. **Ids and the re-run allowance** (15:37 UTC, option (a)). Every run of the test uses `-a2` ids:
    `fsd-<root>-<preset>-a2` for the walk-forwards, `fsd-<root>-<preset>-costs2x-a2` for the doubled-cost re-runs and
    `fsd-score-a2` for the score. `-a2` is every cell's first full attempt. The pre-registered re-run rule applies to it
@@ -325,7 +338,8 @@ exists:
 9. **The freeze again.** The re-freeze PR re-issues the section-10 block with a new frozen commit that contains PR
    #594's merge. The approval id stays `t28-futures-sd-holdout-2026-12-08`. The records store holds no futures access
    log at all (confirmed 2026-12-09), so no approved read was ever made with that id, and the holdout ids stay
-   `fsd-holdout-a1` and `fsd-holdout-a2` (section 7 item 2).
+   `fsd-holdout-a1` and `fsd-holdout-a2` (section 7 item 2). No `-a2` run starts before the re-freeze PR has merged:
+   every run uses its merge commit (section 10).
 10. **The store's hashes.** The store's head moved past the hashes published in PR #587: it now holds the failed
     `-a1` cell's records. This amendment publishes the store as it now stands in `eval/futures-records.sha256` (salted
     digests and the store head only), for the record.
@@ -385,8 +399,12 @@ run commit:
 **Runs, ids and caps.** Families and writers `fsd-<root>-<preset>` (for example `fsd-es-daily`), run ids
 `fsd-<root>-<preset>-a2` and doubled-cost ids `fsd-<root>-<preset>-costs2x-a2` (the second amendment, item 7 above),
 logs under `<records-dir>/fsd-logs/`; scoring `fsd-score-a2`; the holdout `fsd-holdout-a1`. Where
-[futures-run.md](../futures-run.md) and [eval-futures-score.md](../eval-futures-score.md) show `-a1` ids, the T28 run
-uses `-a2`, and `-a3` for a re-run.
+[futures-run.md](../futures-run.md), [eval-futures-score.md](../eval-futures-score.md) and
+[futures-holdout.md](../futures-holdout.md) show `-a1` run or score ids, the T28 run uses `-a2`, and `-a3` for a
+re-run. In futures-holdout.md the holdout command's score path `fsd-scores/fsd-score-a1/futures-score.json` is
+`fsd-scores/fsd-score-a2/futures-score.json` for this test, and "`fsd-score-a1` (or its `-a2` re-run)" reads
+"`fsd-score-a2` (or its `-a3` re-run)". The holdout attempt ids are not renamed: `fsd-holdout-a1`, and `fsd-holdout-a2`
+for its one re-run.
 Caps, under `timeout --signal=TERM`: 24 h for each walk-forward and for each doubled-cost re-run (coordinator ruling of
 2026-12-09 00:17 UTC); 4 h for the score, the holdout command and every other command. The holdout command keeps the 4 h
 cap, unchanged. The reason is a projection from synthetic data with relaxed thresholds, measured once on one shared
@@ -580,9 +598,9 @@ changes only this document, so the code of the two commits is identical: the res
 is not written anywhere in this document before the freeze, because the guard accepts exactly one pair.
 
 **The re-freeze** (second amendment, section 6). The first block named frozen commit 9c75455; the first run attempt at
-its run commit, afbaad6, stopped on an engine error before any statistic. The re-freeze PR replaces, in the one block, the frozen
-commit (the master commit it branches from, which contains PR #594's merge) and the freeze date, and adds the #594
-code-control line. Every other line stays as it was: the approval id, the F1 to F8 and code-control commits, the
+its run commit, afbaad6, stopped on an engine error before any statistic. The re-freeze PR replaces, in the one block,
+the frozen commit (the master commit it branches from, which contains PR #594's merge) and the freeze date, and adds the
+#594 code-control line. Every other line stays as it was: the approval id, the F1 to F8 and code-control commits, the
 dataset manifest sha256 and fetch window, and the six config sha256s, each checked again. The run commit is then the
 re-freeze PR's merge commit, and everything above about the two commits applies to it.
 
