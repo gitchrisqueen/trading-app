@@ -291,20 +291,90 @@ describe('what the command refuses to re-run', () => {
         fs.writeFileSync(file, JSON.stringify(manifest));
         await expect(run(argv(s), s)).rejects.toThrow(/is not the ledger's record of the trial/);
     });
+});
 
-    test('a walk-forward with no test run at all has nothing to re-run', async () => {
-        const s = setup({flatSecond: true});
-        // fold 1's test trial is made to look absent by naming another config: a walk-forward of only flat folds
-        const {windowPurpose} = require('../src/backtest/walkforward');
+describe('a walk-forward whose every fold was flat (go/no-go section 3: "never skipped"; section 4)', () => {
+    const {windowPurpose} = require('../src/backtest/walkforward');
+    const hash = 'cdef01234567'.padEnd(64, '0');
+    const purpose = (fold, role) => windowPurpose({candidates: [{}]}, hash, 'wf-flat', 2, fold, role, 'c01');
+
+    /**
+     * Fold 1 trains 2020-01-01 to 2021-01-01 and fold 2 2020-04-01 to 2021-04-01, one parameter set, and neither has a
+     * test trial: both folds are flat. `failSecond` makes fold 2's training trial fail (an incomplete walk-forward);
+     * `progress` is the folder's progress status.
+     */
+    function flatSetup({failSecond = false, progress = 'done', folds: change} = {}) {
+        const s = setup();
         const flatLedger = path.join(dir, 'flat-ledger');
         fs.mkdirSync(flatLedger);
-        const hash = 'cdef01234567'.padEnd(64, '0');
-        const purpose = (fold, role) => windowPurpose({candidates: [{}]}, hash, 'wf-flat', 2, fold, role, 'c01');
         fx.writeTrial(flatLedger, {i: 1, family: 'wf-flat', key: 'c01', runId: 'f01-train-c01', trades: [],
             from: '2020-01-01T08:00:00.000Z', to: '2021-01-01T08:00:00.000Z', purpose: purpose(1, 'train')});
-        fx.writeTrial(flatLedger, {i: 2, family: 'wf-flat', key: 'c01', runId: 'f02-train-c01', trades: [],
-            from: '2020-01-01T08:00:00.000Z', to: '2021-04-01T08:00:00.000Z', purpose: purpose(2, 'train')});
-        await expect(run([path.join(dir, 'walkforward', 'wf-flat'), '--id', 'x', '--writer', 'w'], s,
-            {trial: {trialsDir: flatLedger}})).rejects.toThrow(/every fold was flat|no test run/);
+        fx.writeTrial(flatLedger, {i: 2, family: 'wf-flat', key: 'c01', runId: 'f02-train-c01',
+            trades: failSecond ? null : [], from: '2020-04-01T08:00:00.000Z', to: '2021-04-01T08:00:00.000Z',
+            purpose: purpose(2, 'train')});
+        const wfDir = path.join(dir, 'walkforward', 'wf-flat');
+        fs.mkdirSync(wfDir, {recursive: true});
+        const config = {base: {venue: 'deribit'}};
+        const folds = [['2021-01-01', '2021-04-01'], ['2021-04-01', '2021-07-01']].map(([from, to], i) => ({
+            fold: i + 1, test_from: `${from}T08:00:00.000Z`, test_to: `${to}T08:00:00.000Z`, flat: true,
+            selected: null, test: {run_id: null}}));
+        if (change) change(folds);
+        for (const [name, value] of Object.entries({config, folds, metrics: {config_sha256: configHash(config)},
+            progress: {status: progress}})) {
+            fs.writeFileSync(path.join(wfDir, `${name}.json`), JSON.stringify(value) + '\n');
+        }
+        return {s, wfDir, flatLedger, out: path.join(wfDir, 'costs2x', 'x')};
+    }
+
+    const flatRun = (t, argv = []) => run([t.wfDir, '--id', 'x', '--writer', 'w'].concat(argv), t.s,
+        {trial: {trialsDir: t.flatLedger}});
+
+    test('writes an all-flat costs2x.json, every fold flat with no run, and runs nothing', async () => {
+        const t = flatSetup();
+        expect(await flatRun(t)).toBe(0);
+        expect(calls).toEqual([]);
+        expect(printed[0]).toBe('Doubled-cost re-run of walk-forward wf-flat (config cdef01234567): 0 of 2 folds ' +
+            'traded, 2 flat');
+        expect(printed[1]).toBe('Every fold was flat: no test run, so no doubled-cost run; the file records every ' +
+            'fold flat with zero trades and zero return (go/no-go section 4: a flat fold stays flat).');
+        expect(printed.filter(m => m.startsWith('[costs2x] fold'))).toEqual([
+            '[costs2x] fold 1/2 flat: no test run, no doubled-cost run',
+            '[costs2x] fold 2/2 flat: no test run, no doubled-cost run']);
+        expect(printed[printed.length - 1]).toBe(`[costs2x] Wrote ${t.out}: 0 doubled-cost runs (trials of family ` +
+            'wf-flat-costs2x), every fold flat; next: npm run eval:stitched-score');
+        const text = fs.readFileSync(path.join(t.out, 'costs2x.json'), 'utf8');
+        const file = costs2x.parseFile(text);
+        expect(file).toEqual({kind: 'walkforward-costs2x', version: 1, id: 'x', writer: 'w', status: 'done',
+            walkforward: {id: 'wf-flat', config_sha256: configHash({base: {venue: 'deribit'}}),
+                folds_sha256: expect.stringMatching(/^[0-9a-f]{64}$/)},
+            all_flat: true, costs: {funding_doubled: false},
+            folds: [['2021-01-01', '2021-04-01'], ['2021-04-01', '2021-07-01']].map(([from, to], i) => ({
+                fold: i + 1, test_from: `${from}T08:00:00.000Z`, test_to: `${to}T08:00:00.000Z`, flat: true,
+                selected: null, source_run_id: null, run_id: null, trial_id: null, ledger_sha256: null}))});
+        // The file is bound to the walk-forward folder's own folds.json bytes
+        const crypto = require('crypto');
+        expect(file.walkforward.folds_sha256).toBe(crypto.createHash('sha256')
+            .update(fs.readFileSync(path.join(t.wfDir, 'folds.json'))).digest('hex'));
+        expect(JSON.parse(fs.readFileSync(path.join(t.out, 'progress.json'), 'utf8'))).toEqual({id: 'x',
+            status: 'done', windows: []});
+        expect(fs.readdirSync(path.join(t.out, 'runs'))).toEqual([]);
+    });
+
+    test('an incomplete walk-forward (a training window failed) is still refused, and nothing is written', async () => {
+        const t = flatSetup({failSecond: true});
+        await expect(flatRun(t)).rejects.toThrow(/Walk-forward wf-flat is incomplete: only a complete walk-forward/);
+        expect(fs.existsSync(path.join(t.wfDir, 'costs2x'))).toBe(false);
+    });
+
+    test('a folder whose progress is not done is still refused, and nothing is written', async () => {
+        const t = flatSetup({progress: 'running'});
+        await expect(flatRun(t)).rejects.toThrow(/is not complete \(progress status running\)/);
+        expect(fs.existsSync(path.join(t.wfDir, 'costs2x'))).toBe(false);
+    });
+
+    test('a folds.json that does not match the ledger is still refused', async () => {
+        const t = flatSetup({folds: (folds) => { folds[1].test_to = '2021-08-01T08:00:00.000Z'; }});
+        await expect(flatRun(t)).rejects.toThrow(/folds.json does not match the ledger/);
+        expect(fs.existsSync(path.join(t.wfDir, 'costs2x'))).toBe(false);
     });
 });

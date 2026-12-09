@@ -289,6 +289,16 @@ It reads the finished walk-forward folder, the trial ledger and the test run man
 `<walk-forward folder>/costs2x/<costs2x id>/` with `runs/<test run id>-costs2x/` and `progress.json`. When every fold
 finishes, it writes `costs2x.json` beside them. A failed run stops the command before it writes `costs2x.json`.
 
+**A walk-forward whose every fold was flat** (issue #598). The pre-registration says a fold with nothing selectable "is
+**flat**: no test run, zero trades and zero return over its 3 months, kept in the stitched result (never skipped)"
+(go/no-go section 3) and, for this run, "a flat fold stays flat" (section 4). So when every fold of a complete
+walk-forward is flat, the command makes no run and writes no trial, and writes a `costs2x.json` with every fold flat,
+`"all_flat": true` and no fee or slippage (below), built from the walk-forward's own records only (its `folds.json` and
+the ledger's test windows). `progress.json` has status `done` and no windows, and `runs/` is empty. It still refuses
+everything it refused before: a walk-forward the ledger does not show as complete (a training window failed or is
+missing), a folder whose `progress.json` is not `done`, and a `folds.json` that does not match the ledger. Until this
+change it refused an all-flat walk-forward ("has no test run: every fold was flat, nothing to re-run").
+
 **If it stops partway.** What is left: `progress.json` (status `failed`, the folds done and the one that failed), the run
 folders of the folds done, and their finished trials in the ledger; there is no `costs2x.json`. The ledger is append
 only, so nothing is rolled back, and the output folder blocks its own `--id`. If no doubled-cost trial finished before
@@ -326,6 +336,12 @@ The stitched score, walk-forward score card and risk-based bar read
 ```
 
 For a futures walk-forward `costs` is `{"feePerSideUsd": 4.6, "slippageTicks": 4, "funding_doubled": false}`.
+
+For a walk-forward whose every fold was flat the file has `"all_flat": true` after `walkforward`, `costs` is
+`{"funding_doubled": false}` (no run was made, so no fee or slippage was applied), and every fold is flat with null run
+fields. Only such a file has `all_flat`. A reader refuses an `all_flat` value other than `true`, an `all_flat` file
+that lists a fold that traded, and one that names a fee or slippage. The stitched score reads it as zero trades: A1 to
+A7 are not passing on their floors, not an input error.
 
 Each doubled run lives in `runs/<run_id>/` beside the file. Its manifest records `trial_id` and `ledger_sha256`.
 A flat fold adds a zero return for each daily point of `test_from` to `test_to` in the risk-based series.

@@ -356,6 +356,23 @@ function benchmarkReader(wfDir) {
     };
 }
 
+/**
+ * A cell's weekly series (its net R, or its random-entry series), as `series()` gives it, except for a complete
+ * walk-forward whose every fold was flat: that cell has no test trial, and every flat fold adds zero (go/no-go section
+ * 3: "zero trades and zero return", "never skipped"), so its series is zero in every week of its test windows. The
+ * pooled B1 and B3 then add it as zeros instead of finding no series.
+ * @param {Object} wf  the cell's walk-forward (groupWalkForwards)
+ * @param {{windows: Array<{from_ms, to_ms}>}} tw  its test windows (testWindows)
+ * @param {function(): Object} series  the series of a walk-forward that traded (wft.stitchedSeries)
+ */
+function cellWeekly(wf, tw, series) {
+    if (wf.status !== 'complete' || wf.test.seen !== 0) return series();
+    const from = tw.windows[0].from_ms;
+    const weeks = wft.weekCount(from, tw.windows[tw.windows.length - 1].to_ms);
+    return {status: 'ok', week_start: new Date(wft.weekStartMs(from)).toISOString().slice(0, 10),
+        values: new Array(weeks).fill(0), weeks, test_trials: [], flat_folds: wf.flat_folds.slice()};
+}
+
 /** The cell's B2 columns: its parameter sets' training weeks on the non-overlapping training windows. */
 function trainingOf(wf, config) {
     const cannot = (detail) => ({reason: 'training_fold_table_missing', detail});
@@ -449,7 +466,8 @@ function readCell(cell, spec, options) {
         checkLists: read.checkLists, configChecks: read.configChecks, trades: read.trades,
         trades2: read.trades2, seedCount,
         random: stitched.randomEntryPerRun(read.foldInputs, seedCount),
-        weekly: wft.stitchedSeries(wf), bench: wft.stitchedSeries(wf, benchmarkReader(spec.walkForward)),
+        weekly: cellWeekly(wf, read.tw, () => wft.stitchedSeries(wf)),
+        bench: cellWeekly(wf, read.tw, () => wft.stitchedSeries(wf, benchmarkReader(spec.walkForward))),
         training: trainingOf(wf, source.config),
         series: source.series, doubled: {series: doubled.btc, missing: doubled.missing},
         inputs: {walk_forward_id: wf.id, walk_forward_config12: wf.config12, costs2x_id: read.c2.id,
@@ -717,7 +735,8 @@ function scoreWithRecord(specs, options, {git, repoRoot, docText, parseFreeze, r
 module.exports = {
     scoreFuturesCells, scoreCells, scoreGroup, readCell, ledgerContext, combineAccounts, sumWeekly, pooledTrades,
     criterionA8, checkStartingEquity, criterionB1, criterionB2, criterionB3, criteriaC, renderLines, benchmarkReader,
-    trainingOf, gitState, recordFields, scoreWithRecord, ledgerFingerprint, FuturesScoreError, CELLS, ROOTS, PRESETS,
+    trainingOf, cellWeekly, gitState, recordFields, scoreWithRecord, ledgerFingerprint, FuturesScoreError, CELLS,
+    ROOTS, PRESETS,
     DAYS_PER_YEAR, START_EQUITY_USD,
     FUTURES_SCORE_VERSION, PREREGISTRATION, CONFIG_DIR,
 };

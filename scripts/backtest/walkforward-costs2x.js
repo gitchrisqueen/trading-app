@@ -19,8 +19,9 @@
  * under `runs/`, then `costs2x.json` after all folds finish. `progress.json` tracks each run.
  * Fees (maker, taker) and slippage are doubled; funding is not (it comes from the funding history series, which the
  * run config cannot scale). The parameter set of each fold is the one its test run used: there is no training run
- * and no new selection. A flat fold has no test run and stays flat. At most one run per fold. A run that fails stops
- * the command with no `costs2x.json`. No seed, threshold or cost option exists: the multiplier is the profit
+ * and no new selection. A flat fold has no test run and stays flat. A walk-forward whose every fold was flat gets a
+ * `costs2x.json` with every fold flat and `all_flat: true`, and no run. At most one run per fold. A run that fails
+ * stops the command with no `costs2x.json`. No seed, threshold or cost option exists: the multiplier is the profit
  * score's (2). Backtest only: no order is placed and nothing talks to an exchange.
  */
 'use strict';
@@ -183,8 +184,8 @@ async function main(argv, overrides = {}) {
     });
     out(`Doubled-cost re-run of walk-forward ${wf.id} (config ${wf.config12}): ` +
         `${plan.filter(p => !p.flat).length} of ${wf.folds} folds traded, ${plan.filter(p => p.flat).length} flat`);
+    // Every fold flat: no run is made, and the file records every fold flat (a flat fold stays flat, never skipped)
     const first = plan.find(p => !p.flat);
-    if (!first) throw new Error(`Walk-forward ${wf.id} has no test run: every fold was flat, nothing to re-run`);
     const source = readWalkForwardFolder(args.walkForward);
     const testFolds = windows.map(w => ({
         fold: w.fold,
@@ -199,12 +200,17 @@ async function main(argv, overrides = {}) {
     if (!costs2x.sameJson(testFolds, savedFolds)) {
         throw new Error(`Walk-forward ${wf.id}: folds.json does not match the ledger's test windows and selections`);
     }
-    const c = first.doubled.costs;
-    out(c.feePerSideUsd === undefined ?
-        `Fees and slippage doubled: maker ${c.makerFee}, taker ${c.takerFee}, ${c.slippageTicks} ticks. Funding is ` +
-        'not doubled.' :
-        `Fee and slippage doubled: ${c.feePerSideUsd} USD per contract per side, ${c.slippageTicks} ticks. A ` +
-        'futures run has no funding.');
+    const c = first ? first.doubled.costs : null;
+    if (!c) {
+        out('Every fold was flat: no test run, so no doubled-cost run; the file records every fold flat with zero ' +
+            'trades and zero return (go/no-go section 4: a flat fold stays flat).');
+    } else {
+        out(c.feePerSideUsd === undefined ?
+            `Fees and slippage doubled: maker ${c.makerFee}, taker ${c.takerFee}, ${c.slippageTicks} ticks. Funding ` +
+            'is not doubled.' :
+            `Fee and slippage doubled: ${c.feePerSideUsd} USD per contract per side, ${c.slippageTicks} ticks. A ` +
+            'futures run has no funding.');
+    }
 
     fs.mkdirSync(root, {recursive: true});
     try {
@@ -254,8 +260,8 @@ async function main(argv, overrides = {}) {
     const pending = `${file}.tmp`;
     writeJson(pending, costs2x.buildFile({id: args.id, writer: args.writer, walkForward: source, costs: c, folds}));
     fs.renameSync(pending, file);
-    out(`[costs2x] Wrote ${dir}: ${progress.length} doubled-cost runs (trials of family ${family}); next: ` +
-        'npm run eval:stitched-score');
+    out(`[costs2x] Wrote ${dir}: ${progress.length} doubled-cost runs (trials of family ${family})` +
+        `${c ? '' : ', every fold flat'}; next: npm run eval:stitched-score`);
     return 0;
 }
 

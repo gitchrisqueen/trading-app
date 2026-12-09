@@ -117,21 +117,29 @@ const sameJson = (a, b) => hashJson(a) === hashJson(b);
  * @param {string} input.id         the command's --id
  * @param {string} input.writer     the command's --writer
  * @param {Object} input.walkForward  {id, config_sha256, folds_sha256} from the finished walk-forward folder
- * @param {Object} input.costs      {makerFee, takerFee, slippageTicks} of the first doubled run, or for a futures
- *                                  run {feePerSideUsd, slippageTicks}
+ * @param {?Object} input.costs     {makerFee, takerFee, slippageTicks} of the first doubled run, or for a futures
+ *                                  run {feePerSideUsd, slippageTicks}; null when every fold was flat (no run)
  * @param {Array} input.folds       one entry per fold, in order (see below)
  */
 function buildFile({id, writer, walkForward, costs, folds}) {
     const {id: sourceId, config_sha256, folds_sha256} = walkForward;
+    const head = {kind: COSTS2X_KIND, version: COSTS2X_VERSION, id, writer, status: 'done',
+        walkforward: {id: sourceId, config_sha256, folds_sha256}};
+    if (costs === null) return Object.assign(head, allFlatFields(), {folds});
     const {makerFee, takerFee, slippageTicks, feePerSideUsd} = costs;
-    return {
-        kind: COSTS2X_KIND, version: COSTS2X_VERSION, id, writer, status: 'done',
-        walkforward: {id: sourceId, config_sha256, folds_sha256},
+    return Object.assign(head, {
         costs: feePerSideUsd === undefined ? {makerFee, takerFee, slippageTicks, funding_doubled: false} :
             {feePerSideUsd, slippageTicks, funding_doubled: false},
         folds,
-    };
+    });
 }
+
+/**
+ * The fields of the file of a walk-forward whose every fold was flat (pre-registration section 3: a flat fold has "no
+ * test run, zero trades and zero return", "never skipped"; section 4: "a flat fold stays flat"): `all_flat` says so,
+ * and `costs` names no fee or slippage, because no run was made at any cost. Only such a file has `all_flat`.
+ */
+const allFlatFields = () => ({all_flat: true, costs: {funding_doubled: false}});
 
 /** One fold of the output file, with null run and selection fields for a flat fold. */
 function foldEntry({fold, testFrom, testTo, selected, sourceRunId, doubled}) {
@@ -167,12 +175,22 @@ function parseFile(text) {
         matches(SHA256_RE, w.folds_sha256), 'costs2x.json does not name its walk-forward (id and hashes)');
     need(isObject(doc.costs) && doc.costs.funding_doubled === false,
         'costs2x.json costs.funding_doubled must be false');
-    const futures = doc.costs.feePerSideUsd !== undefined;
-    need((futures ? [doc.costs.feePerSideUsd, doc.costs.slippageTicks] :
-        [doc.costs.makerFee, doc.costs.takerFee, doc.costs.slippageTicks]).every(Number.isFinite),
-    'costs2x.json needs numeric makerFee, takerFee and slippageTicks, or for a futures run feePerSideUsd and ' +
-        'slippageTicks');
     need(Array.isArray(doc.folds) && doc.folds.length > 0, 'costs2x.json must list folds');
+    // The file of a walk-forward whose every fold was flat says so, lists no fold that traded, and names no cost (no
+    // run was made); every other file names its costs
+    const allFlat = doc.all_flat === true;
+    need(doc.all_flat === undefined || allFlat, 'costs2x.json all_flat, when present, must be true');
+    if (allFlat) {
+        need(doc.folds.every(f => isObject(f) && f.flat === true),
+            'costs2x.json says all_flat but lists a fold that is not flat');
+        need(sameJson(doc.costs, allFlatFields().costs), 'costs2x.json is all_flat and must name no fee or slippage');
+    } else {
+        const futures = doc.costs.feePerSideUsd !== undefined;
+        need((futures ? [doc.costs.feePerSideUsd, doc.costs.slippageTicks] :
+            [doc.costs.makerFee, doc.costs.takerFee, doc.costs.slippageTicks]).every(Number.isFinite),
+        'costs2x.json needs numeric makerFee, takerFee and slippageTicks, or for a futures run feePerSideUsd and ' +
+            'slippageTicks');
+    }
     doc.folds.forEach((f, i) => {
         need(isObject(f) && f.fold === i + 1 && matches(ISO_RE, f.test_from) &&
             matches(ISO_RE, f.test_to) &&
