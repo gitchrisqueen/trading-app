@@ -172,7 +172,8 @@ describe('a short run on the synthetic set trades', () => {
             freshnessRules: 'spec', scoringRules: 'spec', sizingMode: 'spec', exitRules: 'spec', scoreMode: 'ota',
             exitPlan: 'plan1', trailMode: 'off', stopBufferTicks: 2, otaLimitMinScore: 9, otaConfirmMinScore: 8,
             otaProfitFullR: 3, otaProfitPartR: 2, otaStackGapFraction: 0.5, startingEquity: 1000000,
-            broker: {fillRule: 'trade_through', sameBarMode: 'pessimistic', restingGapFill: 'limit', slippageTicks: 2}});
+            broker: {fillRule: 'trade_through', sameBarMode: 'pessimistic', restingGapFill: 'limit',
+                slippageTicks: 2}});
         const muted = ['log', 'info', 'warn', 'error']
             .map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
         let result;
