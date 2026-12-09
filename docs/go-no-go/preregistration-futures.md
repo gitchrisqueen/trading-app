@@ -530,3 +530,51 @@ its own block. Every `fsd-` run, the scoring and the holdout read use the run co
 changes only this document, so the code of the two commits is identical: the results PR shows that
 `git diff <frozen commit> <run commit>` touches only this file, and the report records the run commit. The marker text
 is not written anywhere in this document before the freeze, because the guard accepts exactly one pair.
+
+<!-- futures-freeze:start -->
+- Futures-read approval id: `t28-futures-sd-holdout-2026-12-08`
+- Futures frozen commit: `9c754551ae98a93f0360a49d7c84b6c989eae5d2`
+- Freeze date (UTC): 2026-12-09
+- F1 #421, the `ota` score mode, PR #434: `0d1703bb3c2e71a0f1c4d52e38955418be18ff87`
+- F1 #439, `otaTimeMaxBars` in the run config and parameter hash (done by #445), PR #455:
+  `83698090d268abddb16c55431a9c39e1de64d412`
+- F2 #422, confirmation entry and stacked-zone choice, PR #438: `e5fa42ab71042b2592dad2caddd44315b88386c7`
+- F2 #445, follow-ups of #422 (P7 wording and start-up check), PR #455: `83698090d268abddb16c55431a9c39e1de64d412`
+- F3 #423, data fetch and converter, PR #429: `8d85ec51dab6734e7afd30f21be5d8823a57aa6b`
+- F3 #423, the read guard (`loadFuturesBars`), PR #433: `a9583c15c1b64a98f81620a328bb815794941052`
+- F3 #442, every futures read path through the guard, PR #451: `730cbc0c339a4ebdcf082d0635f7b76f92a736f4`
+- F3 #443, the guard's access log and strict bounds, PR #452: `61c0997a65cb510abfda19198aee84bd20f7043f`
+- F4 #424 part b, continuous series, held-contract fills, roll costs and fees, PR #446:
+  `7aa5c8cf3f81fb1bbf4bddfa6ddd2d5a1c2ac7a2`
+- F4 #424 part c, gap and first-hour setups, PR #449: `2b7edfab47a9cb8ffdde7ec5353364970247c375`
+- F4 #458, a run over CME data in USD, PR #472: `3fb5cb373ce3ec5ffe88f7157959500a4981cffe`
+- F4 #458, a walk-forward over CME data in USD, PR #474: `dab41f88b51269378a3d67123d66b83696bd3804`
+- F4 #458, gap and first-hour setups in a futures run, PR #479: `bd83757f444ec64d07add79f9f77d110cbcc61b6`
+- F5 #436, per-contract fees in the broker, PR #446: `7aa5c8cf3f81fb1bbf4bddfa6ddd2d5a1c2ac7a2`
+- F6 #440, futures scoring, PR #471: `06296d28e2f9127a4c89a4e469c68baea411d5c1`
+- F6 #465, trade-date daily points for the scoring, PR #487: `fdee6884c326784da682293b5cfe87483a55cff0`
+- F6 #466, random-entry baselines on CME data, PR #488: `de9beda065508221a2a6e161fa9bbebbb996ed57`
+- F6 #493, the baselines checked against the run's broker, PR #501: `d3ea9e0c3e89566d0b3571f7ee3e780c515ae23e`
+- F6 #473, doubled-cost re-runs, PR #492: `8c3b083096f1893a10bff87696e680440751d0e1`
+- F7 #441, the holdout command, PR #517: `40bd22cbe1698b2158efb9aba6bb22ac6f4d72a9`
+- F7 #572, the record of the read in the private records store, PR #576: `08408e1b5323d1fcf21a2569d252408fa0da148a`
+- F8 #440, the six configs under `backtests/futures-sd/`, PR #485: `068fa074faa419bd6ca055f77f5d12eba13172c0`
+- Code control, the same-bar stop, #197, PR #548: `4e944402bab2fd4394f26cec8f1490643e9620b5`
+- Code control, the tick grid, #521, PR #523: `89763afeb03485b103e9b2bcee9a9464ec732dd3`
+- Code control, the gate, #525, PR #527: `99fd4ada684da10fdeef43e570428fafb4bfa04b`
+- Code control, the recompute, #529, PR #534: `8be8349b5b63c2608663395d47f0d902b2f318d4`
+- Code control, the Node pin, #537, PR #538: `7be8487b47eb1c2bf7872adf5fd87e5d427987e2`
+- Code control, the re-run cause line, #524, PR #540: `bb65b6e9ea58b2bd1243c49130b621fb4840a51c`
+- Code control, the emission-begin line, #541, PR #550: `81124c5a6cca85031e49e52f6b5a5b68923e9be8`
+- Code control, the records store, #572, PR #576: `08408e1b5323d1fcf21a2569d252408fa0da148a`
+- Code control, the calendar overlay, #571, PR #578: `ce65453e1e71af17a49e540fb54714fcb2989797`
+- Dataset manifest.json sha256 `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`
+- Dataset fetch window: 2018-12-01 to 2026-12-07 00:00 UTC (`--to` exclusive)
+- Config `backtests/futures-sd/fsd-es-daily.walkforward.json` sha256 `cf17ea0797776c0f21303f3cdc238b1891e9a9c6ccdf1afbf49ef91a73c6297f`
+- Config `backtests/futures-sd/fsd-es-hourly.walkforward.json` sha256 `6df44dac50173966583c27c86ae2db3eda157fe7628acd83bcbe8abba1a105bb`
+- Config `backtests/futures-sd/fsd-nq-daily.walkforward.json` sha256 `fe24dba1428c9f9244ef5a327ccbe42e889fa14863f7ae85e09ea23fba77d101`
+- Config `backtests/futures-sd/fsd-nq-hourly.walkforward.json` sha256 `0f5ecafb2934b05b7985c4287eb1c0800a4457d74075e8d63ae5f3a24de8189b`
+- Config `backtests/futures-sd/fsd-gc-daily.walkforward.json` sha256 `57ddffc7b5b7a0c0907f3928cc4fa4bd001d77083cbc2b5dc9f33744865f25f8`
+- Config `backtests/futures-sd/fsd-gc-hourly.walkforward.json` sha256 `4df63db48d72775acf38c5387e20d41dc9c676793e1f4dfceda9c0bf7445d1c8`
+- Host: AMD EPYC 9354P 32-Core Processor, x86-64, 8 vCPUs, 31 GiB of memory, Node v22.23.4
+<!-- futures-freeze:end -->
