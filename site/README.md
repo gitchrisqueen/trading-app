@@ -91,6 +91,13 @@ three stages, one unit each, so that no JavaScript from the repository ever runs
   regular file (never a symlink, nor one in a symlinked `out/`), as the only file of a new commit with no parent,
   to `dashboard-data` only, with `--force-with-lease`. It fetches the branch back and checks with git that it holds
   exactly the pushed file, then starts `pages.yml` on `master`.
+- The push stage then waits for that Pages run. It finds the run by id: the newest `pages.yml` dispatch run on
+  `master` is listed just before the dispatch, and the run waited for is the first one listed with a higher id, so an
+  older run is never taken for it. It reads the run's status every 15 seconds, at most 40 times (10 minutes). A run
+  that fails, is cancelled or does not finish gets one fresh dispatch, never a rerun: a deploy can fail once just after
+  its upload, and a rerun of that run then finds two artifacts and fails too. When the second run also fails, the
+  stage prints `ALERT dashboard | the Pages deploy failed twice (runs <id1>, <id2>), ...` and exits non-zero; the data
+  branch is pushed, but the site may still show the older data. It never dispatches a third run.
 - Every stage runs git with no system or global git configuration, no hook, no fsmonitor program and no redirect, and
   refuses a checkout whose `.git/config` holds any key beyond what a plain clone writes (`core` format keys,
   `remote.origin.url`, `remote.origin.fetch`, `branch.<name>.remote` and `.merge`): a filter, include, URL rewrite,
@@ -108,10 +115,11 @@ three stages, one unit each, so that no JavaScript from the repository ever runs
   The `generated_at` limit of 13 hours is only a clock check: `generated_at` is the export's own time.
 - No stage starts in the 07:50 to 08:15 UTC window in which the carry tests decide. The timer never starts a run there,
   and each stage reads the clock with `date -u` and refuses inside the window (or when the clock cannot be read). The
-  three stages run for at most 15 minutes in all. `Persistent=false`, so a run missed while the host was down is not
-  made up at boot.
-- `--dry-run` runs every stage without the credential: no origin check, no push and no workflow start. The push stage
-  then leaves the commit on a local `dashboard-data` branch to inspect. Always try a change with `--dry-run` first.
+  three stages run for at most 40 minutes in all (5 each for fetch and export, 30 for push, which holds the two
+  Pages waits). `Persistent=false`, so a run missed while the host was down is not made up at boot.
+- `--dry-run` runs every stage without the credential: no origin check, no push, no workflow start and no wait. The
+  push stage then leaves the commit on a local `dashboard-data` branch to inspect. Always try a change with
+  `--dry-run` first.
 
 ### Install
 
