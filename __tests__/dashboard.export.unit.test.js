@@ -82,10 +82,12 @@ describe('the dashboard exporter (#531)', () => {
             orders: [{at: '2026-12-12T08:01:11Z', side: 'sell', amount_usd: 120, state: 'filled', reason: null}],
             alerts_24h: 0});
         expect(card(doc, 'carry-testnet')).toMatchObject({judged: false, status: 'running'});
-        // T28: the checklist only, and never a result. The fixture's lines have no curated label, so each is pending.
-        const pending = 'New step (label pending)';
+        // T28: the checklist only, and never a result. The fixture's lines keep the curated leads of #419, #420 and
+        // #425 with other text after them, so each shows its curated label and never its own text.
         expect(doc.futures_t28).toMatchObject({issue: 418, results_published: false, checklist: [
-            {item: pending, done: true}, {item: pending, done: false}, {item: pending, done: false}]});
+            {item: 'Write down the strategy rules', done: true},
+            {item: 'Write the test plan before reading new data', done: false},
+            {item: 'Run the test and report', done: false}]});
         expect(card(doc, 'futures-t28').status_note)
             .toBe('1 of 3 checklist items done; the test runs after its freeze.');
         expect(doc.past_results.every((r) => r.link.startsWith('https://github.com/gitchrisqueen/trading-app/')))
@@ -291,8 +293,9 @@ describe('the dashboard exporter (#531)', () => {
             .join('\n');
         const doc = buildDashboard({nowMs: P0, paperLedger: {missing: true}, watchStatus: {missing: true},
             testnetLog: {missing: true}, issue418: {value: {body}}});
-        expect(doc.futures_t28.checklist.map((c) => c.item)).toEqual(Array(6).fill('New step (label pending)')
-            .concat('Build the one-time read of the unseen data'));
+        const pending = 'New step (label pending)';
+        expect(doc.futures_t28.checklist.map((c) => c.item)).toEqual([pending, 'Run the test and report', pending,
+            pending, pending, pending, 'Build the one-time read of the unseen data']);
         expect(doc.futures_t28.results_published).toBe(false);
         expect(JSON.stringify([doc.futures_t28.checklist, doc.tests]))
             .not.toMatch(/12\.4|1\.3|bps|no-go|fail|passed|profitable/);
