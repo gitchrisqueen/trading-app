@@ -17,11 +17,11 @@ block of section 10, after the engine and scoring code of section 6 ("Prerequisi
 go/no-go test was frozen in its own PR. The freeze PR adds that block and changes no other line of this document. Any
 other change after the freeze invalidates the test.
 
-**Amended before the freeze.** One amendment PR, merged before the freeze PR, wrote into this text every coordinator
-ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the research-window data had been read
-for data checks only (calendar, specifications, roll anchors, missing minutes, roll references, the GC start), each
+**Amended before the freeze.** One amendment PR, merged before the freeze PR, wrote into this text every coordinator and
+owner ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the research-window data had been
+read for data checks only (calendar, specifications, roll anchors, missing minutes, roll references, the GC start), each
 result kept privately (Databento licence; rulings 292 and 293). No holdout bar had been read, and no strategy result of
-any S/D configuration on real ES, NQ or GC data existed (the timing runs of #528 used synthetic data).
+any S/D configuration on real ES, NQ or GC data existed (the timing runs of #528 and #570 used synthetic data).
 
 Words used below. A **cell** is one instrument with one preset: ES, NQ and GC with `daily` and `hourly` make six. A
 **parameter set** is one row of the grid of section 3. **OOS** is a cell's stitched test windows (section 4).
@@ -60,8 +60,8 @@ section N" means section N of [preregistration.md](preregistration.md).
   entry of the dataset's private calendar overlay, committed to the private records store and listed by its salted
   sha256 in `eval/futures-records.sha256`; its dates and closes never enter this repository. Every walk-forward,
   doubled-cost run and the holdout read check the overlay against that digest before any bar is read
-  (`OVERLAY_HASH` and the other codes of cme-sessions.md). The move was checked: the reconciled calendar of the
-  research window is identical before and after it; result kept privately.
+  (`OVERLAY_HASH` and the other codes of cme-sessions.md). The move was checked against the reconciled calendar of
+  the research window; result kept privately.
 - **Days of mourning** (#497, superseded by #571). ES and NQ close at 08:30 CT on 2018-12-05 (CME SER-8289) and
   2025-01-09 (CME SER-9499R). #497 first cited both notices from secondary sources; #571 read both in full through
   their Internet Archive copies, so both are primary
@@ -285,8 +285,9 @@ privately. Master's `eval/trials` held 0 `fsd-` lines at the amendment commit (`
 eval/trials` printed no file). Since #572 an `fsd-` trial cannot be written to this repository's ledger at all
 (`PRIVATE_LEDGER`); it goes to the records store (section 7).
 
-**Amendments before the freeze.** The amendment PR made these changes, each from a coordinator ruling recorded in the
-Decision-Log on 2026-12-08 (made under the owner's delegation of #418, ruling 269 where it says so):
+**Amendments before the freeze.** The amendment PR made these changes, each from a ruling recorded in the
+Decision-Log on 2026-12-08 or 2026-12-09: a coordinator ruling (made under the owner's delegation of #418, ruling 269
+where it says so) or the owner's own numbered ruling:
 
 | Change | Where | Ruling | Issue, PR |
 |---|---|---|---|
@@ -300,6 +301,10 @@ Decision-Log on 2026-12-08 (made under the owner's delegation of #418, ruling 26
 | Roll reference: settlement spread at an assumed publication time, causality refusal, counted fallback | Sections 2, 7, 9 | 2026-12-08 18:12 and 19:17 UTC, ruling 269 | #555, PR #556 (reason: PR #552) |
 | Records derived from the data are private; only their salted hashes and the verdict word are public | Sections 6, 7, 8 | Rulings 292 and 293, 2026-12-08 20:47 UTC | #572, PR #576 |
 | The run plan: serial, wrapper, quiet window, disk check, records store | Section 6 | 2026-12-08 20:57 UTC, ruling 269 | #528, PR #567 |
+| Doubled-cost re-runs get the 24 h walk-forward cap; the score and every other command keep 4 h | Section 6 | 2026-12-09 00:17 UTC | #528 |
+| The holdout command keeps its 4 h cap, from the synthetic score and holdout timing | Section 6 | 2026-12-09 00:17 UTC | #570, PR #585 |
+| The records store is backed up after every store commit | Sections 6, 7 | Ruling 297 (3), 2026-12-09 | #580, PR #581 |
+| The freeze block also lists the merge commits of the code controls | Section 10 | 2026-12-09 00:17 UTC | #418 |
 | The holdout re-run rule replaces "never a second attempt" | Section 7 | 2026-12-08, ruling 269 | #441, #524, #541 |
 | The threat model | Section 7 | 2026-12-08 17:04 UTC | #541, #551 |
 | Code controls on the one read | Section 6 | 2026-12-08 | Table below |
@@ -326,11 +331,18 @@ run commit:
 
 **Runs, ids and caps.** Families and writers `fsd-<root>-<preset>` (for example `fsd-es-daily`), run ids
 `fsd-<root>-<preset>-a1`, logs under `<records-dir>/fsd-logs/`; scoring `fsd-score-a1`; the holdout `fsd-holdout-a1`.
-Caps: 24 h for each walk-forward, 4 h for the score and every other command, under `timeout --signal=TERM`; the
-holdout command's cap is <<SCORE-TIMING-PENDING>>. Reaching a cap, a halt, a re-run and a
-hang follow go/no-go section 4 ("Time caps", "Re-runs") and section 9 ("Running and watching the long command"), with
-the coordinator's comment on #418 in place of #71: one `-a2` re-run, only for a cause outside the strategy and the code.
-The holdout read has its own re-run rule (section 7 item 2).
+Caps, under `timeout --signal=TERM`: 24 h for each walk-forward and for each doubled-cost re-run (coordinator ruling of
+2026-12-09 00:17 UTC); 4 h for the score, the holdout command and every other command. The holdout command keeps the 4 h
+cap, unchanged. The reason is a projection from synthetic data with relaxed thresholds, measured once on one shared
+host, an upper bound of work and not a measurement on real data (#570, PR #585; [futures-run.md](../futures-run.md),
+"Timing the score and the holdout on a synthetic set"): the score takes about 59 minutes at 22 folds, and the holdout
+about 67 minutes, the gate's recompute included. Score and holdout together take about 2.1 h, or about 2.4 h with `npm
+run backtest:baselines`. All are under the 3 h target that #570 timed against (had score and holdout projected over it,
+only the holdout command's cap would have been raised), so no cap is raised. Reaching a cap, a halt, a re-run and a hang
+follow go/no-go section 4 ("Time caps", "Re-runs") and section 9 ("Running and watching the long command"), with the
+coordinator's comment on #418 in place of #71: one `-a2` re-run, only for a cause outside the strategy and the code. The
+holdout read has its own re-run rule (section 7 item 2).
+
 
 **Running the cells** (coordinator rulings of 2026-12-08 20:57 UTC, under ruling 269, and on #529; the commands are in
 [futures-run.md](../futures-run.md), "Running the six configs", and [futures-holdout.md](../futures-holdout.md)):
@@ -343,9 +355,11 @@ The holdout read has its own re-run rule (section 7 item 2).
   systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM <cap> <command>
   ```
 
-  with the cap above (24 h for a walk-forward). The caps are unchanged, and the grid is never trimmed to fit one.
+  with the cap above (24 h for a walk-forward and for its doubled-cost re-run). The caps are unchanged, and the grid
+  is never trimmed to fit one.
 - **A quiet window.** No cell runs from 07:50 to 08:15 UTC, when the host's scheduled forward-test jobs run. A cell
-  that cannot finish by 07:50 UTC waits until 08:15 UTC to start.
+  that cannot finish by 07:50 UTC waits until 08:15 UTC to start. The longest single run is about 3.8 h on the
+  synthetic timing below; schedule each start from that.
 - **Free disk space** is checked before each cell, and before the score and the holdout read.
 - **The records store.** `FUTURES_RECORDS_DIR=<records-dir>` is set for every walk-forward and every doubled-cost run:
   a walk-forward's `--records-dir` names where its records go but does not reach the calendar overlay check (section
@@ -354,18 +368,26 @@ The holdout read has its own re-run rule (section 7 item 2).
 - **After scoring**, a tarball of `walkforward/` and `fsd-logs/` and a sha256 list of every file in them go into the
   store, and a second copy of the tarball goes outside the run checkout into a folder of mode 0700 (never a git remote
   of the store). Their salted hashes are published with the others (section 7).
+- **The backup** (ruling 297 (3); #580, PR #581). After every store commit, run
+  `npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`. It checks the store, writes a
+  `git bundle` of it with its sha256 and reads the bundle back; a store over about 200 MB gets a reduced bundle of the
+  small records and their salted digests. `<backup-dir>` is a private folder of mode 0700 outside this repository and
+  outside the store, never a git remote of the store and never put in this repository. Commands and refusals:
+  [futures-holdout.md](../futures-holdout.md), "Where the T28 records live".
 - **The score and the holdout read run on the same host and the same Node** (`SCORE_NODE_MISMATCH` otherwise; #537).
 - **Access-log counts** for `npm run eval:futures-log -- --expect-lines`: `n + 2` after a first attempt (its read line
   and its emission-begin line), `n + 3` after the re-run (cause, read and emission-begin lines), `n + 1` after a
   failure before emission began (the read line only). A kill between the emission-begin line and the emission marker
   leaves the attempt spent, by design: the begin line makes it final (`READ_SPENT`).
-- **What the run is expected to cost, a projection from synthetic data, not a measurement on real data** (#528, PR
-  #567): the full synthetic `fsd-es-hourly` walk-forward took 3:17:58 under this wrapper (its `MemoryMax` was not
-  recorded), peak resident memory 1.41 GB, on a shared 8-CPU host with load average 8.85, 3.77, 1.41 at its start.
-  Scaled by one-fold timings of the other cells, the six walk-forwards come to about 3.3 h (ES hourly), 3.5 h (NQ
-  hourly), 2.8 h (GC hourly), 1.8 h (ES daily), 2.0 h (NQ daily) and 1.6 h (GC daily), about 15 h serial, each far under
-  its 24 h cap. The test runs and the doubled-cost re-runs come on top: no synthetic fold traded, so none was timed.
-  Real data will differ.
+- **What the run is expected to cost, a projection from synthetic data, not a measurement on real data** (#570, PR #585;
+  [futures-run.md](../futures-run.md), "Timing the score and the holdout on a synthetic set"). Every figure is from a
+  seeded synthetic set with relaxed selection thresholds, so the folds trade, measured once on one shared host: an upper
+  bound of work, not a prediction for real data. Measured on ES: the hourly walk-forward 3:50:09 and its doubled-cost
+  re-run 0:07:50; the daily walk-forward 2:27:35 and its doubled-cost re-run 0:06:04. Projected, each with its
+  doubled-cost re-run, as the ES time of the same timeframe scaled by the ratio of the cell's 3-fold walk-forward to
+  ES's: NQ hourly about 3.7 h, GC hourly about 3.8 h, NQ daily about 2.7 h and GC daily about 2.7 h. The six
+  walk-forwards and doubled-cost re-runs come to about 19.4 h serial, each run far under its 24 h cap. Real data will
+  differ.
 
 ## 7. The holdout protocol
 
@@ -482,6 +504,9 @@ The freeze PR adds one block at the end of this section, between the two marker 
 - the frozen commit line in the guard's format: the master commit the freeze PR branches from;
 - the freeze date (UTC);
 - the merge commits of F1 to F8;
+- the merge commits of the code controls in section 6's table, one line each with its PR: #548 (the same-bar stop),
+  #523 (the tick grid), #527 (the gate), #534 (the recompute), #538 (the Node pin), #540 (the re-run cause line),
+  #550 (the emission-begin line), #576 (the records store) and #578 (the calendar overlay);
 - the sha256 of the dataset's top-level `manifest.json`, and its fetch window (2018-12-01 to 2026-12-07 00:00 UTC);
 - the sha256 of each config under `backtests/futures-sd/`;
 - the host (CPU model, vCPUs, memory, Node version).

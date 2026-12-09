@@ -489,17 +489,17 @@ To time a run:
    never `fsd-`. Set `minTrainTrades` to 1 and `minTrainExpectancyR` to -1000 so the folds select and trade. Point
    `cmeFutures.dataset` at the synthetic set. Never edit `backtests/futures-sd/`.
 3. Run from a throwaway checkout, with `FUTURES_RECORDS_DIR` naming a throwaway records store (a futures run writes its
-   trials to the store, never to `eval/trials/`). Run serially under `systemd-run --user --scope -p MemoryMax=8G
-   -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h /usr/bin/time -v <command>`, with 24 h for a walk-forward and 4 h
-   for every other command, as the pre-registration's caps. Time the walk-forward, its doubled-cost run, `npm run
-   backtest:baselines` on each test run, the score and the holdout. For the holdout, make two edits in the throwaway
-   checkout only, never in the repository: in `src/backtest/futuresholdout.js`, change the value of `APPROVAL_ID` to a
-   synthetic id such as `timing-synthetic-holdout` (the scratch freeze block of the pre-registration names it: never the
-   real id), and in `checkScore` of the same file make the three pass checks that follow `pooledFailed` (the
-   `SCORE_FAILED` check on `verdicts.pooled`, the `SCORE_A8_FAILED` check on `verdicts.a8` and the final `SCORE_FAILED`
-   check on `status`, `passes`, `failed` and `verdicts.decides`) refuse only `status === 'input_error'`, because a set
-   with no edge fails them. Commit both edits and the freeze block in the checkout before the walk-forwards, so its
-   trial code is the frozen code. Trash the checkout, the store and the data.
+   trials to the store, never to `eval/trials/`). Run serially under `systemd-run --user --scope -p MemoryMax=8G -p
+   CPUWeight=20 nice -n 10 timeout --signal=TERM 24h /usr/bin/time -v <command>`, with 24 h for a walk-forward and for
+   its doubled-cost run and 4 h for every other command, as the pre-registration's caps. Time the walk-forward, its
+   doubled-cost run, `npm run backtest:baselines` on each test run, the score and the holdout. For the holdout, make two
+   edits in the throwaway checkout only, never in the repository: in `src/backtest/futuresholdout.js`, change the value
+   of `APPROVAL_ID` to a synthetic id such as `timing-synthetic-holdout` (the scratch freeze block of the
+   pre-registration names it: never the real id), and in `checkScore` of the same file make the three pass checks that
+   follow `pooledFailed` (the `SCORE_FAILED` check on `verdicts.pooled`, the `SCORE_A8_FAILED` check on `verdicts.a8`
+   and the final `SCORE_FAILED` check on `status`, `passes`, `failed` and `verdicts.decides`) refuse only `status ===
+   'input_error'`, because a set with no edge fails them. Commit both edits and the freeze block in the checkout before
+   the walk-forwards, so its trial code is the frozen code. Trash the checkout, the store and the data.
 
 Measured on 2026-12-08 and 2026-12-09 on a shared host (load 1 to 10 while they ran), once, not reproduced by CI. Every
 figure is from synthetic data and relaxed thresholds, so it is an upper-bound projection of work, not a prediction for
