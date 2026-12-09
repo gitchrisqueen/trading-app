@@ -1,5 +1,8 @@
-[![TradingApp Workflow CI](https://github.com/gitchrisqueen/btc-trading-app/workflows/TradingApp%20Workflow%20CI/badge.svg)](https://github.com/gitchrisqueen/btc-trading-app/actions?query=workflow%3A%22TradingApp+Workflow+CI%22)
- [![codecov](https://codecov.io/gh/gitchrisqueen/btc-trading-app/branch/master/graph/badge.svg?token=LWZJEUV38A)](https://codecov.io/gh/gitchrisqueen/btc-trading-app)
+[![TradingApp Workflow CI](https://github.com/gitchrisqueen/trading-app/actions/workflows/tradingapp_workflow.yml/badge.svg)](https://github.com/gitchrisqueen/trading-app/actions/workflows/tradingapp_workflow.yml)
+[![codecov](https://codecov.io/gh/gitchrisqueen/trading-app/branch/master/graph/badge.svg)](https://codecov.io/gh/gitchrisqueen/trading-app)
+[![Live test dashboard](https://img.shields.io/badge/live%20test%20dashboard-open-1D6B33)](https://gitchrisqueen.github.io/trading-app/)
+
+**[Live test dashboard](https://gitchrisqueen.github.io/trading-app/):** where each running test stands (paper and testnet only; no real money).
 
 # Trading Bot Project
 
