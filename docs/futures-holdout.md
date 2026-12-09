@@ -70,8 +70,59 @@ npm run eval:futures-records -- --records-dir <records-dir> --init
 git -C <records-dir> add records.salt && git -C <records-dir> commit -m "records store salt"
 ```
 
-The store is the only copy of the records. Keep a backup the owner chooses (a copy that keeps mode 0700 and the
-`.git` folder); a backup is never a git remote of the store.
+The store is the only copy of the records, so after **every store commit** run the backup (ruling 297 (3), issue #580):
+
+```bash
+npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>   # or FUTURES_RECORDS_BACKUP_DIR
+```
+
+`<backup-dir>` is a private folder the owner chose: it exists, is mode 0700, and lies outside this repository and
+outside the store. The command first runs the store's own checks (clean, committed, no remote, 0700). It writes
+`<store head>.bundle` (a `git bundle` of every ref of the store) and `<store head>.bundle.sha256`, runs
+`git bundle verify`, then reads the file back and compares its sha256. If the bundle would pass about 200 MB, it
+writes `<store head>.reduced.bundle` instead: the small records plus `records-digests.sha256` (the salted digests, in the
+public hash file's format), without the bulk run folders, and its output says so. Running it again for the same head
+is a no-op when the sha256 is the same. A backup is never a git remote of the store, and it is never put in this
+repository. The refusals are `BACKUP_DIR_MISSING`, `BACKUP_DIR_MODE`, `BACKUP_DIR_INSIDE_REPO` and
+`BACKUP_DIR_INSIDE_STORE` for the folder, `BACKUP_EXISTS_DIFFERENT`, `BACKUP_BUNDLE_FAILED`,
+`BACKUP_VERIFY_FAILED` and `BACKUP_MISMATCH`, plus the store's own codes below. The messages never print git's own
+text, because it can name folders. Run it as the user who owns the folder, one run at a time.
+
+**Check a backup, and restore from it.** In `<backup-dir>`, with `<head>` the store head in the file name:
+
+```bash
+sha256sum -c <head>.bundle.sha256     # the bundle is the one that was written
+git bundle verify <head>.bundle       # git can read it and it is complete
+git clone <head>.bundle <new-store> && chmod 700 <new-store>
+git -C <new-store> rev-parse HEAD     # prints <head>
+```
+
+A `<head>.reduced.bundle` restores one snapshot commit only: the small records, `records.salt` and
+`records-digests.sha256`, with no history and without `walkforward/`, `runs/` and `fsd-logs/`. It cannot rebuild the
+full store. The restored store has a remote named `origin` (the bundle): run `git -C <new-store> remote remove origin`
+before any records command, which refuses a store with a remote (`RECORDS_HAS_REMOTE`).
+
+Before the first backup run `git --version`: the backup was written and tested with git 2.43.0 (`git bundle verify`
+and `git bundle list-heads` are what it needs). Use that version or newer; on an older git a good bundle can fail as
+`BACKUP_VERIFY_FAILED`, because the message withholds git's text. Run `umask 077` before the `git clone` above, so the
+new store is never readable by others.
+
+**When the backup refuses.** A refusal keeps no new bundle, except `BACKUP_MISMATCH` (below), and a `.partial` file
+left by a kill is harmless: the next run replaces it. Only the files named stay on disk.
+- `BACKUP_BUNDLE_FAILED`, `BACKUP_VERIFY_FAILED`: nothing is left in `<backup-dir>`. Check the free space of
+  `<backup-dir>` (and of the temporary folder for the reduced bundle) and run `git -C <records-dir> fsck`; then run the
+  command again.
+- `BACKUP_EXISTS_DIFFERENT`: a backup of this head is already there with another sha256, a different `.sha256` file or
+  a link in place of the bundle, and it is untouched. Git does not promise the same bundle bytes on every host or git
+  version, so this can happen with no fault. Run the check above on the existing files: if both pass, keep them and
+  stop (the head is backed up). If one fails, `trash` the bundle and its `.sha256` file, then run the command again.
+- `BACKUP_MISMATCH`: the file written does not read back with its sha256. The new bundle and its `.sha256` file stay.
+  Check the free space and run `git -C <records-dir> fsck`, `trash` the bundle and its `.sha256` file, run the command
+  again. A kill between writing the bundle and its `.sha256` file leaves a bundle without one: the next run writes it.
+
+Retention: nothing is pruned. Each store head adds one bundle, up to about 200 MB, and the owner removes old ones with
+`trash`. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
+the owner clears it with `trash` on the `records-backup-*` folders in the temporary folder.
 
 **The checks.** Before anything is read or written, every command checks the store's shape and refuses with its own
 code: `RECORDS_DIR_MISSING` (not named, or no such folder), `RECORDS_DIR_MODE` (not 0700), `RECORDS_DIR_INSIDE_REPO`
@@ -96,9 +147,9 @@ The score command and the walk-forward commands check the shape, and refuse (`OU
 path outside the store: the output folder they write, and the walk-forward folders, doubled-cost outputs and logs the
 score and the doubled-cost run read.
 
-**The flow.** Run the six walk-forwards into the store, commit there; score into the store, commit there; publish the
-hashes (a PR with `eval/futures-records.sha256` only, merged); then run the holdout command at a clean tree. After the
-read, commit the store and publish the hashes again: that PR is the public record that the read happened and what its
+**The flow.** Run the six walk-forwards into the store, commit there and back up; score into the store, commit there and
+back up; publish the hashes (a PR with `eval/futures-records.sha256` only, merged); then run the holdout command at a clean tree. After the
+read, commit the store, back it up and publish the hashes again: that PR is the public record that the read happened and what its
 records hash to. The full report goes into the store (a copy for the vault note is the lane lead's step). The public
 results PR, later, holds the pre-registered verdict sentence with every number replaced by "kept privately", and the
 hash list.
@@ -235,8 +286,8 @@ is safe.
 
 The order that satisfies the gate: the freeze PR merges; the six walk-forwards run at the run commit, into the
 store; the score runs at that commit with a clean tree after them, into the store; the store is committed with the
-sets file, and a PR publishes `eval/futures-records.sha256` and merges; then the holdout command runs at a clean tree.
-A score run before the freeze merged names no frozen commit and is refused.
+sets file and backed up (`--backup`), and a PR publishes `eval/futures-records.sha256` and merges; then the holdout
+command runs at a clean tree. A score run before the freeze merged names no frozen commit and is refused.
 
 ## Running it
 
@@ -251,7 +302,8 @@ timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eva
 npm run eval:futures-log -- --expect-lines <n + 2>          # the read line and the emission-begin line; post the new `lines` and `log head` on #441
 ```
 
-Then commit the store and publish the hashes (`npm run eval:futures-records -- --write`, a PR with that file only).
+Then commit the store, back it up (`npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`)
+and publish the hashes (`npm run eval:futures-records -- --write`, a PR with that file only).
 
 The one re-run, only when the rule below allows it (`n` is again the `lines` the first check prints, now including
 the first attempt's read line):
@@ -259,10 +311,11 @@ the first attempt's read line):
 ```bash
 git fetch origin
 export FUTURES_RECORDS_DIR=<records-dir>
-# The store holds the first attempt's files: commit them and publish the hashes (merged) before the next step
+# The store holds the first attempt's files: commit them, back the store up (--backup) and publish the hashes (merged)
+# before the next step
 npm run eval:futures-log -- --against origin/master        # post `lines` (n) and `log head` on #441
 npm run eval:futures-holdout -- --log-rerun-cause "<cause>"   # then record the cause in the Decision-Log
-# Commit the store (the cause line) and publish the hashes again (merged) before the re-run
+# Commit the store (the cause line), back it up (--backup) and publish the hashes again (merged) before the re-run
 timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <same sets file> --score <same score file>
 npm run eval:futures-log -- --expect-lines <n + 3>          # the cause, read and emission-begin lines; post both values
 ```
@@ -371,7 +424,7 @@ writes the run folders, the figures, the result and the printout.
   2, and the one re-run is open once its cause is logged. After the marker: `interrupted-after-emission`, final.
 - A kill that leaves no chance to write (SIGKILL, out of memory, a host reboot) leaves the record at `reading`, and
   leaves `<records-dir>/eval/futures-holdout/.holdout.lock`: a re-run is open. In this order: confirm that no holdout
-  command runs; `trash` the lock (never commit it); commit the store (the `reading` record and the read line); publish
+  command runs; `trash` the lock (never commit it); commit the store (the `reading` record and the read line) and back it up (`--backup`); publish
   the hashes in a merged PR; only then `--log-rerun-cause`, as "Running it" shows for the re-run. Every command before
   that refuses `RECORDS_DIRTY` or `RECORDS_HEAD_MISMATCH`. If the kill came between the marker and the record update,
   the marker makes it final.
