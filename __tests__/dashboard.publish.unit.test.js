@@ -28,6 +28,9 @@ const ID = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid'];
 const REPO = 'gitchrisqueen/trading-app';
 const ISSUE_LINE = `issue view 418 -R ${REPO} --json body`;
 const PAGES_LINE = `workflow run pages.yml -R ${REPO} --ref master`;
+const LIST_LINE = `run list -R ${REPO} --workflow pages.yml --event workflow_dispatch --branch master ` +
+    '--json databaseId,createdAt';
+const viewLine = (id) => `run view ${id} -R ${REPO} --json status,conclusion`;
 
 const scratch = [];
 afterAll(() => scratch.forEach((dir) => fs.rmSync(dir, {recursive: true, force: true})));
@@ -38,6 +41,48 @@ function git(cwd, ...args) {
         throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     }
     return r.stdout.trim();
+}
+
+/**
+ * A gh stand-in that records its arguments. It answers the #418 body, counts pages.yml dispatches (the
+ * GH_STUB_DISPATCH_FAIL-th attempt fails, when set), and lists the dispatch runs newest first: two old runs, 100 and
+ * 90, that succeeded, then 100 + n for the n-th dispatch, which shows only after GH_STUB_LAG further lists (never, for
+ * GH_STUB_LAG=never), and, once a dispatch has run, a run started by someone else, GH_STUB_EXTRA, if set. `run view`
+ * answers the n-th dispatch's run from the n-th word of GH_STUB_OUTCOMES (comma separated, default success):
+ * success, failure or cancelled have completed; anything else is still in progress.
+ */
+function ghStub(base, ghLog) {
+    const n = path.join(base, 'gh.dispatches');
+    const since = path.join(base, 'gh.since');
+    const tries = path.join(base, 'gh.tries');
+    return `#!/bin/sh
+echo "$*" >> '${ghLog}'
+n=$(cat '${n}' 2>/dev/null || echo 0)
+case "$1 $2" in
+    'issue view') printf '%s' '${JSON.stringify({body: fx.ISSUE_BODY})}' ;;
+    'workflow run')
+        a=$(( $(cat '${tries}' 2>/dev/null || echo 0) + 1 )); echo "$a" > '${tries}'
+        [ "\${GH_STUB_DISPATCH_FAIL:-}" = "$a" ] && exit 1
+        echo $((n + 1)) > '${n}'; echo 0 > '${since}' ;;
+    'run list')
+        s=$(( $(cat '${since}' 2>/dev/null || echo 0) + 1 )); echo "$s" > '${since}'
+        [ "\${GH_STUB_LAG:-0}" != never ] || n=0
+        [ "$n" -eq 0 ] || [ "$s" -gt "\${GH_STUB_LAG:-0}" ] || n=$((n - 1))
+        out='{"createdAt":"2026-12-09T08:00:00Z","databaseId":100},{"createdAt":"2026-12-08T20:00:00Z","databaseId":90}'
+        [ -z "\${GH_STUB_EXTRA:-}" ] || [ "$n" -eq 0 ] ||
+            out="{\\"createdAt\\":\\"2026-12-09T20:01:00Z\\",\\"databaseId\\":$GH_STUB_EXTRA},$out"
+        while [ "$n" -gt 0 ]; do out="{\\"createdAt\\":\\"2026-12-09T20:00:00Z\\",\\"databaseId\\":$((100 + n))},$out"
+            n=$((n - 1)); done
+        printf '[%s]\\n' "$out" ;;
+    'run view')
+        k=$(($3 - 100)); o=success
+        [ "$k" -le 0 ] || o=$(echo "\${GH_STUB_OUTCOMES:-success}" | cut -d, -f"$k")
+        case "$o" in
+            success | failure | cancelled) printf '{"conclusion":"%s","status":"completed"}\\n' "$o" ;;
+            *) printf '{"conclusion":"","status":"in_progress"}\\n' ;;
+        esac ;;
+esac
+`;
 }
 
 /**
@@ -62,8 +107,10 @@ function setUp(exporter = `process.exitCode = require(${JSON.stringify(EXPORT)})
     const bin = path.join(base, 'bin');
     fs.mkdirSync(bin);
     const ghLog = path.join(base, 'gh.log');
-    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${ghLog}'\n` +
-        `printf '%s' '${JSON.stringify({body: fx.ISSUE_BODY})}'\n`, {mode: 0o755});
+    fs.writeFileSync(path.join(bin, 'gh'), ghStub(base, ghLog), {mode: 0o755});
+    // sleep returns at once and records its argument, so the Pages wait is counted, not waited.
+    fs.writeFileSync(path.join(bin, 'sleep'), `#!/bin/sh\necho "$*" >> '${path.join(base, 'sleep.log')}'\n`,
+        {mode: 0o755});
     const inputs = path.join(base, 'inputs');
     fs.mkdirSync(inputs, {mode: 0o700});
     const files = fx.writeInputs(inputs, {days: 12});
@@ -404,7 +451,9 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
             git(t.base, 'hash-object', outFile(t)));
         expect(git(t.base, '--git-dir', t.origin, 'rev-list', '--count', pushed)).toBe('1');
         expect(r.err).toContain(`on dashboard-data at ${pushed}`);
-        expect(ghCalls(t)).toBe(`${ISSUE_LINE}\n${PAGES_LINE}\n`);
+        // The newest run before the dispatch, the dispatch, then that run found by id and read until it succeeded.
+        expect(ghCalls(t)).toBe(`${ISSUE_LINE}\n${LIST_LINE}\n${PAGES_LINE}\n${LIST_LINE}\n${viewLine(101)}\n`);
+        expect(r.err).toContain('dashboard: Pages run 101 deployed');
     });
 
     test('the export refuses a real run where it can write the checkout: its sandbox is not in force', () => {
@@ -539,6 +588,113 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
             /^ALERT dashboard \| the checkout's \.git\/config holds a key outside the allowlist/)]);
         expect(ghCalls(t)).toBe('');
         expect(remoteRefs(t)).not.toMatch(/dashboard-data/);
+    });
+});
+
+describe('the push stage waits for its Pages run, and dispatches one fresh run at most (#533)', () => {
+    /** Fetch (real), export (dry: the clone is writable), then a real push with the gh stand-in's scenario `env`. */
+    const realPush = (env = {}) => {
+        const t = setUp();
+        clockAt(t, '1200');
+        const real = Object.assign({DASHBOARD_TEST_ORIGIN: t.origin, GH_TOKEN: 'test-token', DASHBOARD_NOW: undefined},
+            env);
+        expect(stage(t, 'fetch', real, []).code).toBe(0);
+        expect(stage(t, 'export').code).toBe(0);
+        const r = stage(t, 'push', real, []);
+        const calls = ghCalls(t).split('\n').filter((l) => l && l !== ISSUE_LINE);
+        const sleepLog = path.join(t.base, 'sleep.log');
+        const sleeps = fs.existsSync(sleepLog) ? fs.readFileSync(sleepLog, 'utf8').trim().split('\n') : [];
+        return Object.assign(r, {t, calls, sleeps,
+            dispatches: calls.filter((l) => l === PAGES_LINE).length,
+            views: calls.filter((l) => l.startsWith('run view ')).map((l) => Number(l.split(' ')[2]))});
+    };
+    const twice = (a, b) => alertOf(`the Pages deploy failed twice (runs ${a}, ${b}), the data branch is pushed but ` +
+        'the site may be stale', 'read both runs in Actions, Pages, then start one by hand: Run workflow on master');
+    const published = /^dashboard: published dashboard\.json \(blob [0-9a-f]{40}\) on dashboard-data at [0-9a-f]{40}$/m;
+
+    test('success the first time: one dispatch, its run read once, then the published line', () => {
+        const r = realPush();
+        expect(r.alerts).toEqual([]);
+        expect(r.code).toBe(0);
+        expect(r.dispatches).toBe(1);
+        expect(r.views).toEqual([101]);
+        expect(r.sleeps).toEqual(['15']);
+        expect(r.err).toMatch(published);
+        expect(remoteRefs(r.t)).toMatch(/\trefs\/heads\/dashboard-data$/m);
+    });
+
+    test.each(['failure', 'cancelled'])('the first run ends %s, the second succeeds: exactly two dispatches', (end) => {
+        const r = realPush({GH_STUB_OUTCOMES: `${end},success`});
+        expect(r.alerts).toEqual([]);
+        expect(r.code).toBe(0);
+        expect(r.dispatches).toBe(2);
+        expect(r.views).toEqual([101, 102]);
+        expect(r.err).toContain('dashboard: Pages run 101 did not deploy; starting one fresh run');
+        expect(r.err).toContain('dashboard: Pages run 102 deployed');
+        expect(r.err).toMatch(published);
+    });
+
+    test('both runs fail: one ALERT naming both, exit 1, exactly two dispatches, never a rerun', () => {
+        const r = realPush({GH_STUB_OUTCOMES: 'failure,failure'});
+        expect(r.alerts).toEqual([twice(101, 102)]);
+        expect(r.code).toBe(1);
+        expect(r.dispatches).toBe(2);
+        expect(r.views).toEqual([101, 102]);
+        expect(r.calls.filter((l) => !/^run (list|view) /.test(l) && l !== PAGES_LINE)).toEqual([]);
+        expect(r.err).not.toMatch(published);
+    });
+
+    test('a run that does not finish is left after 40 polls 15 s apart; two that never finish end in the ALERT', () => {
+        const one = realPush({GH_STUB_OUTCOMES: 'pending,success'});
+        expect(one.alerts).toEqual([]);
+        expect(one.code).toBe(0);
+        expect(one.dispatches).toBe(2);
+        expect(one.views).toEqual(Array(40).fill(101).concat([102]));
+        expect(one.sleeps).toEqual(Array(41).fill('15'));
+        const both = realPush({GH_STUB_OUTCOMES: 'pending,pending'});
+        expect(both.alerts).toEqual([twice(101, 102)]);
+        expect(both.code).toBe(1);
+        expect(both.dispatches).toBe(2);
+        expect(both.sleeps).toEqual(Array(80).fill('15'));
+        // A run that never shows in the list is not found: the same bound, named "none".
+        const unseen = realPush({GH_STUB_LAG: 'never'});
+        expect(unseen.alerts).toEqual([twice('none', 'none')]);
+        expect(unseen.dispatches).toBe(2);
+        expect(unseen.views).toEqual([]);
+        expect(unseen.sleeps).toHaveLength(80);
+    });
+
+    test('the run waited for is newer than the newest run listed before its dispatch, never an older one', () => {
+        // The new run shows only on the fourth list after its dispatch; until then the newest listed is old run 100,
+        // which succeeded. The second dispatch's baseline is the first run, 101, so it is never taken for the second.
+        const r = realPush({GH_STUB_LAG: '3', GH_STUB_OUTCOMES: 'failure,success'});
+        expect(r.alerts).toEqual([]);
+        expect(r.code).toBe(0);
+        expect(r.views).toEqual([101, 102]);
+        expect(r.calls.slice(0, 7)).toEqual([LIST_LINE, PAGES_LINE, LIST_LINE, LIST_LINE, LIST_LINE, LIST_LINE,
+            viewLine(101)]);
+        expect(r.sleeps).toHaveLength(8);
+        // Two new runs (another dispatch landed too, 150, which never finishes): the first one after the baseline.
+        const two = realPush({GH_STUB_EXTRA: '150', GH_STUB_OUTCOMES: 'success,pending'});
+        expect(two.calls.slice(0, 3)).toEqual([LIST_LINE, PAGES_LINE, LIST_LINE]);
+        expect(two.views).toEqual([101]);
+        expect(two.code).toBe(0);
+    });
+
+    test('a dispatch that does not start counts as a failed run, and gets the one fresh dispatch', () => {
+        const once = realPush({GH_STUB_DISPATCH_FAIL: '1'});
+        expect(once.alerts).toEqual([]);
+        expect(once.code).toBe(0);
+        expect(once.calls.filter((l) => l === PAGES_LINE)).toHaveLength(2);
+        expect(once.views).toEqual([101]);
+        expect(once.err).toContain('dashboard: Pages run none did not deploy; starting one fresh run');
+    });
+
+    test('--dry-run lists, starts and waits for nothing', () => {
+        const t = setUp();
+        expect(publish(t).code).toBe(0);
+        expect(ghCalls(t)).toBe(`${ISSUE_LINE}\n`);
+        expect(fs.existsSync(path.join(t.base, 'sleep.log'))).toBe(false);
     });
 });
 
@@ -879,7 +1035,7 @@ describe('what a real run may write to, and where the credential and node may be
             '{ [ -r "$p/environ" ] || [ -r "$p/root" ]; } && return 0', 'done', 'return 1', '}',
             'if [ "$dry" -eq 0 ] && { [ -w "$root" ] || [ -w "$root/.git" ] || [ -w "$in" ] ||']);
         expect(t.indexOf('published=FETCH_HEAD')).toBeLessThan(
-            t.indexOf('gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||'));
+            t.indexOf('gh workflow run pages.yml -R "$repo" --ref master > /dev/null || { echo none; return 1; }'));
     });
 
     test('git runs only through g and gt, with no outside configuration, and only these commands', () => {
@@ -926,14 +1082,29 @@ describe('what a real run may write to, and where the credential and node may be
             'GIT_ALTERNATE_OBJECT_DIRECTORIES \\');
     });
 
-    test('gh is called only to read #418 in the fetch stage and to start pages.yml on master in the push stage', () => {
-        expect(hits(/(^|[^A-Za-z0-9_])gh(\s|$)/)).toEqual([
-            'if ! gh issue view 418 -R "$repo" --json body > "$in/issue418.json"; then',
-            'gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||',
-        ]);
-        expect(where(/(^|[^A-Za-z0-9_])gh(\s|$)/)).toEqual(['stage_fetch', 'stage_push']);
-        expect(indirection()).toEqual([]);
-    });
+    test('gh only reads #418 in the fetch stage, and in the push stage starts pages.yml on master and reads its runs',
+        () => {
+            const list = 'list="$(gh run list -R "$repo" --workflow pages.yml --event workflow_dispatch ' +
+                '--branch master \\';
+            expect(hits(/(^|[^A-Za-z0-9_])gh(\s|$)/)).toEqual([
+                'if ! gh issue view 418 -R "$repo" --json body > "$in/issue418.json"; then',
+                list,
+                'gh workflow run pages.yml -R "$repo" --ref master > /dev/null || { echo none; return 1; }',
+                'view="$(gh run view "$run" -R "$repo" --json status,conclusion)" || continue',
+            ]);
+            const t = shell.map((l) => l.trim());
+            expect(t[t.indexOf(list) + 1]).toBe('--json databaseId,createdAt)" || return 1');
+            expect(where(/(^|[^A-Za-z0-9_])gh(\s|$)/)).toEqual(
+                ['stage_fetch', 'stage_push', 'stage_push', 'stage_push']);
+            // A failed run is never rerun (a rerun of a failed deploy finds two artifacts), and gh never calls the API.
+            expect(hits(/\brerun\b|\bgh\s+api\b|\bapi\s/)).toEqual([]);
+            // The run id is only ever digits read from the list, and the wait is bounded: 40 polls, 15 s apart.
+            expect(t).toContain("local list id_re='\"databaseId\":([0-9]{1,19})'");
+            expect(hits(/(^|[\s;&|])sleep\s/)).toEqual(['sleep 15']);
+            expect(t).toContain('for ((i = 0; i < 40; i++)); do');
+            expect(hits(/\bwhile\b|\buntil\b/)).toEqual(['while [[ "$list" =~ $id_re ]]; do']);
+            expect(indirection()).toEqual([]);
+        });
 
     test('the credential reaches only the push, and nothing prints, dumps or traces it', () => {
         // Every expansion of the token, quoted or not, is the helper's answer to git, the presence check, or the
@@ -1022,7 +1193,9 @@ describe('the unit templates (#533)', () => {
         // The chain lasts at most the sum of its stages' TimeoutStartSec= after a start at most AccuracySec= late.
         const longest = Math.ceil(STAGES.map((s) => Number(values(s, 'TimeoutStartSec')[0]))
             .reduce((a, b) => a + b, 0) / 60) + 1;
-        expect(longest).toBe(16);
+        expect(longest).toBe(41);
+        // The push stage's limit covers its two Pages waits (publish.sh: 40 polls 15 s apart, each) with room to spare.
+        expect(Number(values(PUSH, 'TimeoutStartSec')[0])).toBeGreaterThanOrEqual(2 * 40 * 15 + 300);
         expect(values(timer, 'AccuracySec')).toEqual(['1min']);
         const inWindow = (m) => m % 1440 >= 7 * 60 + 50 && m % 1440 <= 8 * 60 + 15;
         times.forEach((start) => {

@@ -1,8 +1,8 @@
 # Template of the dashboard publisher's last stage (issue #533; site/README.md). Copy it, replace every
 # <PLACEHOLDER>, and install the copy as a user unit beside the other two stages and dashboard-publish.timer.
 # It runs `scripts/dashboard/publish.sh --stage push`: out/dashboard.json, as the only file of a new parentless
-# commit, to the dashboard-data branch only, then the Pages workflow on master; with the credential and the network,
-# and no node. The export stage starts it on success. It writes the checkout's .git, and only reads <STATE_DIR>.
+# commit, to the dashboard-data branch only, then the Pages workflow on master, waiting for that run and starting one
+# fresh run if it fails; with the credential and the network, and no node. The export stage starts it on success. It writes the checkout's .git, and only reads <STATE_DIR>.
 #
 #   <CHECKOUT>        a dedicated plain clone of this repository (its .git is a folder), used for nothing else
 #   <STATE_DIR>       the stages' state folder (in/ and out/), mode 0700, outside the checkout
@@ -33,7 +33,9 @@ OnFailure=<FAILURE_UNIT>
 
 [Service]
 Type=oneshot
-TimeoutStartSec=300
+# 30 minutes: the push takes seconds, then publish.sh waits at most 10 minutes for the Pages run, and for one fresh
+# run after a failure; 20 minutes of waiting in all, plus its gh calls.
+TimeoutStartSec=1800
 WorkingDirectory=<CHECKOUT>
 EnvironmentFile=<ENV_FILE>
 <TOKEN_SOURCE>

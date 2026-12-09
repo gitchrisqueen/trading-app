@@ -25,8 +25,10 @@
 #           in a symlinked out/) newer than this run's in/fetched, which is at most an hour old; commits the file
 #           as the only file of a new parentless commit, so the public branch never keeps old data; pushes that
 #           commit to dashboard-data only, with --force-with-lease; fetches the branch back and checks that it
-#           holds exactly the pushed blob; then starts the Pages workflow on master. --dry-run builds the commit on
-#           the local dashboard-data branch and stops there.
+#           holds exactly the pushed blob; then starts the Pages workflow on master and waits for that run (at most
+#           10 minutes); a run that fails, is cancelled or does not finish gets one fresh dispatch, never a rerun, and
+#           a second failure is an ALERT. --dry-run builds the commit on the local dashboard-data branch and stops
+#           there.
 #
 # Every stage refuses to start inside 07:50-08:15 UTC, when the carry tests decide (read with date -u; a clock that
 # cannot be read counts as inside). The source check: generated_at is the export's own clock, so its 13-hour limit
@@ -360,9 +362,61 @@ stage_push() {
             "the push would lease dashboard-data at ${lease:-absent}" >&2
         return 0
     fi
-    gh workflow run pages.yml -R "$repo" --ref master > /dev/null ||
-        { alert 'the data is pushed but the Pages workflow did not start' \
-            'start it by hand: Actions, Pages, Run workflow'; return 1; }
+    # The Pages run: started, found by id and waited for. A deploy can fail once just after its upload (an API lag);
+    # a rerun of that run then finds two artifacts and fails again, so a failed, cancelled or unfinished run gets one
+    # fresh dispatch, never a rerun, and a second failure stops with an ALERT. Run ids only grow: a run is this
+    # dispatch's only when its id is above the newest one listed just before it, so an older run is never taken.
+    # Each wait polls every 15 s, at most 40 times (10 minutes); both waits fit the unit's TimeoutStartSec.
+    pages_ids() {
+        local list id_re='"databaseId":([0-9]{1,19})'
+        list="$(gh run list -R "$repo" --workflow pages.yml --event workflow_dispatch --branch master \
+            --json databaseId,createdAt)" || return 1
+        [[ "$list" == '['* ]] || return 1
+        while [[ "$list" =~ $id_re ]]; do
+            echo "${BASH_REMATCH[1]}"
+            list="${list/"${BASH_REMATCH[0]}"/}"
+        done
+    }
+    # Starts one run and waits for it. Prints its id ("none" when it was not started or not found) and succeeds only
+    # when it concluded success.
+    pages_once() {
+        local base=0 ids id run='' view i
+        local done_re='"status":"completed"' ok_re='"conclusion":"success"'
+        ids="$(pages_ids)" || { echo none; return 1; }
+        for id in $ids; do [ "$id" -le "$base" ] || base="$id"; done
+        gh workflow run pages.yml -R "$repo" --ref master > /dev/null || { echo none; return 1; }
+        for ((i = 0; i < 40; i++)); do
+            sleep 15
+            if [ -z "$run" ]; then
+                ids="$(pages_ids)" || continue
+                for id in $ids; do
+                    [ "$id" -gt "$base" ] && { [ -z "$run" ] || [ "$id" -lt "$run" ]; } && run="$id"
+                done
+                [ -n "$run" ] || continue
+            fi
+            view="$(gh run view "$run" -R "$repo" --json status,conclusion)" || continue
+            [[ "$view" =~ $done_re ]] || continue
+            echo "$run"
+            [[ "$view" =~ $ok_re ]]
+            return
+        done
+        echo "${run:-none}"
+        return 1
+    }
+    local first second
+    if first="$(pages_once)"; then
+        echo "dashboard: Pages run $first deployed" >&2
+    else
+        echo "dashboard: Pages run $first did not deploy; starting one fresh run" >&2
+        if second="$(pages_once)"; then
+            echo "dashboard: Pages run $second deployed" >&2
+        else
+            local why="the Pages deploy failed twice (runs $first, $second)"
+            alert "$why, the data branch is pushed but the site may be stale" \
+                'read both runs in Actions, Pages, then start one by hand: Run workflow on master'
+            return 1
+        fi
+    fi
     echo "dashboard: published dashboard.json (blob $blob) on dashboard-data at $data" >&2
 }
 
