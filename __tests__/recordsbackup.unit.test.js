@@ -234,7 +234,18 @@ describe('what the backup refuses', () => {
         const bundle = path.join(dest, `${head}.bundle`);
         fs.writeFileSync(bundle, 'not the bundle');
         const before = fs.readFileSync(bundle, 'utf8');
-        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub}))).toBe('BACKUP_EXISTS_DIFFERENT');
+        let message = '';
+        try {
+            backup.backupStore(store, dest, {repoRoot: pub});
+        } catch (error) {
+            expect(error.code).toBe('BACKUP_EXISTS_DIFFERENT');
+            message = error.message;
+        }
+        expect(message).toContain('existing files are left alone');
+        expect(message).toContain('the new bundle was not kept');
+        expect(message).toContain('if both pass, keep them, otherwise trash the bundle and its .sha256 file');
+        expect(message).not.toMatch(/compare|rejected/);
+        for (const real of [dest, store, os.tmpdir()]) expect(message).not.toContain(real);
         expect(fs.readFileSync(bundle, 'utf8')).toBe(before);
         expect(fs.readdirSync(dest).sort()).toEqual([`${head}.bundle`, `${head}.bundle.sha256`]);
     });

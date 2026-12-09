@@ -205,7 +205,8 @@ function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES}) {
             if (!same || (existing.length === 2 && !(isFile(sidecar) && fs.readFileSync(sidecar, 'utf8') === text))) {
                 fail('BACKUP_EXISTS_DIFFERENT', `A backup of store head ${store.head} already exists with another ` +
                     `sha256, a different .sha256 file or a link in place of the bundle: the existing files are left ` +
-                    `alone and the new bundle was not kept; check the existing backup (${DOCS})`);
+                    `alone and the new bundle was not kept: run sha256sum -c and git bundle verify on them; if both ` +
+                    `pass, keep them, otherwise trash the bundle and its .sha256 file and run again (${DOCS})`);
             }
         }
         const written = !isFile(sidecar);

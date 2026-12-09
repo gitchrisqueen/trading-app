@@ -102,8 +102,13 @@ A `<head>.reduced.bundle` restores one snapshot commit only: the small records, 
 full store. The restored store has a remote named `origin` (the bundle): run `git -C <new-store> remote remove origin`
 before any records command, which refuses a store with a remote (`RECORDS_HAS_REMOTE`).
 
-**When the backup refuses.** On every refusal below the new bundle is not kept and a `.partial` file is removed; only
-the files named stay on disk.
+Before the first backup run `git --version`: the backup was written and tested with git 2.43.0 (`git bundle verify`
+and `git bundle list-heads` are what it needs). Use that version or newer; on an older git a good bundle can fail as
+`BACKUP_VERIFY_FAILED`, because the message withholds git's text. Run `umask 077` before the `git clone` above, so the
+new store is never readable by others.
+
+**When the backup refuses.** A refusal keeps no new bundle, except `BACKUP_MISMATCH` (below), and a `.partial` file
+left by a kill is harmless: the next run replaces it. Only the files named stay on disk.
 - `BACKUP_BUNDLE_FAILED`, `BACKUP_VERIFY_FAILED`: nothing is left in `<backup-dir>`. Check the free space of
   `<backup-dir>` (and of the temporary folder for the reduced bundle) and run `git -C <records-dir> fsck`; then run the
   command again.
@@ -111,8 +116,9 @@ the files named stay on disk.
   a link in place of the bundle, and it is untouched. Git does not promise the same bundle bytes on every host or git
   version, so this can happen with no fault. Run the check above on the existing files: if both pass, keep them and
   stop (the head is backed up). If one fails, `trash` the bundle and its `.sha256` file, then run the command again.
-- `BACKUP_MISMATCH`: the file written does not read back with its sha256. Both files stay. Check the disk, `trash` the
-  bundle and its `.sha256` file, run the command again.
+- `BACKUP_MISMATCH`: the file written does not read back with its sha256. The new bundle and its `.sha256` file stay.
+  Check the free space and run `git -C <records-dir> fsck`, `trash` the bundle and its `.sha256` file, run the command
+  again. A kill between writing the bundle and its `.sha256` file leaves a bundle without one: the next run writes it.
 
 Retention: nothing is pruned. Each store head adds one bundle, up to about 200 MB, and the owner removes old ones with
 `trash`. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
