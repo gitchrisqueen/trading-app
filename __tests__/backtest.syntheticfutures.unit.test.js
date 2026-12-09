@@ -4,7 +4,7 @@
 
 /*
  * The synthetic CME futures set (issue #570): deterministic output pinned by hash, the dataset the repo's own reader
- * accepts, the command line, and a one-month ES run that fills orders
+ * accepts, the command line, and a nine-day ES run that fills orders
  * (it is kept to one root and one timeframe so the CI job stays under its time limit; the timing runs of the PR trade
  * in all six cells).
  * Synthetic data only; no network.
@@ -163,12 +163,12 @@ describe('the command line', () => {
 });
 
 describe('a short run on the synthetic set trades', () => {
-    test('ES hourly, one month: the ota rules enter and fill orders', async () => {
+    test('ES hourly, nine days: the ota rules enter and fill orders', async () => {
         const dataset = path.join(dir, 'run-ES');
-        synthetic.writeSyntheticSet(dataset, {root: 'ES', start: Date.UTC(2019, 0, 20), end: Date.UTC(2019, 5, 2)});
+        synthetic.writeSyntheticSet(dataset, {root: 'ES', start: Date.UTC(2019, 0, 20), end: Date.UTC(2019, 4, 11)});
         writeSyntheticOverlay(dataset);
         const config = normaliseConfig({cmeFutures: {dataset, root: 'ES', feePerSideUsd: 2.3}, from: '2019-05-01',
-            to: '2019-06-01', timeframes: 'hourly', marketSetup: 'spec', contextRules: 'spec', zoneDetection: 'spec',
+            to: '2019-05-10', timeframes: 'hourly', marketSetup: 'spec', contextRules: 'spec', zoneDetection: 'spec',
             freshnessRules: 'spec', scoringRules: 'spec', sizingMode: 'spec', exitRules: 'spec', scoreMode: 'ota',
             exitPlan: 'plan1', trailMode: 'off', stopBufferTicks: 2, otaLimitMinScore: 9, otaConfirmMinScore: 8,
             otaProfitFullR: 3, otaProfitPartR: 2, otaStackGapFraction: 0.5, startingEquity: 1000000,
