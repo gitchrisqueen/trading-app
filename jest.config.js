@@ -349,6 +349,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // Synthetic CME futures set (issue #570): measured 99.45 / 93.61 / 100 / 100.
+        "**/src/backtest/syntheticfutures.js": {
+            "statements": 99,
+            "branches": 93,
+            "functions": 100,
+            "lines": 99
+        },
         // CME symbology cross-check (issue #484): measured 100 / 96 / 100 / 100.
         "**/src/backtest/futuressymbology.js": {
             "statements": 99,
