@@ -344,8 +344,9 @@ reads and writes in the store the same way.
 
 The six walk-forwards can run, and the doubled-cost re-run of a futures walk-forward exists (`npm run
 backtest:walkforward-costs2x`, issue #473, closed): run it on each finished walk-forward, then the scoring
-([eval-futures-score.md](eval-futures-score.md)). The doubled-cost command refuses a walk-forward in which every fold
-was flat, so a scoring input needs a walk-forward that traded.
+([eval-futures-score.md](eval-futures-score.md)). A walk-forward in which every fold was flat gets an all-flat
+doubled-cost file (issue #598; [backtest-walkforward.md](backtest-walkforward.md), "The doubled-cost run"), and the
+score reads that cell as zero trades and zero return, so every finished walk-forward is a scoring input, traded or not.
 
 ### Cost of an `ota` run (synthetic data, measured on 2026-12-08, not reproduced by CI)
 
@@ -439,9 +440,10 @@ the 26 window starts exposed if that month leads. Whether any real window is aff
 roll or start rule was changed.
 
 **The six-cell score was not timed on a traded walk-forward.** `npm run eval:futures-score` needs, for each cell, a
-walk-forward with a doubled-cost re-run, and the doubled-cost command refuses a walk-forward in which every fold was
-flat. All the synthetic walk-forwards here are flat, so the command could not be run on them: pointing the score at the
-ES hourly folder stopped in 0.33 s with the missing doubled-cost file. The only score timed is the unit test's, six
+walk-forward with a doubled-cost re-run. When this was measured, the doubled-cost command refused a walk-forward in
+which every fold was flat (it writes an all-flat file since issue #598). All the synthetic walk-forwards here are flat,
+so the command could not be run on them then: pointing the score at the ES hourly folder stopped in 0.33 s with the
+missing doubled-cost file. The only score timed is the unit test's, six
 copies of one synthetic one-fold cell through the real command with 20 seeds, which ran in 0.36 s (the file's 10 tests
 in 19 s wall); that is a floor for the code path, not a projection. The score and the holdout command each run under a
 4 h `timeout` ([eval-futures-score.md](eval-futures-score.md), [futures-holdout.md](futures-holdout.md)); the score cost

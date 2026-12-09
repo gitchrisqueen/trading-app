@@ -118,6 +118,42 @@ describe('the doubled-cost output file of a futures walk-forward', () => {
         expect(() => costs2x.parseFile(make({feePerSideUsd: 4.6}))).toThrow(/needs numeric/);
         expect(() => costs2x.parseFile(make({slippageTicks: 4}))).toThrow(/needs numeric/);
     });
+
+    test('a walk-forward whose every fold was flat: all_flat, every fold flat, no fee or slippage named', () => {
+        const folds = [costs2x.foldEntry(flat), costs2x.foldEntry(Object.assign({}, flat, {fold: 2,
+            testFrom: '2021-04-01T00:00:00.000Z', testTo: '2021-07-01T00:00:00.000Z'}))];
+        const file = costs2x.buildFile({id: 'c', writer: 'w', walkForward: source, costs: null, folds});
+        expect(file).toMatchObject({all_flat: true, costs: {funding_doubled: false}, status: 'done'});
+        expect(Object.keys(file)).toEqual(['kind', 'version', 'id', 'writer', 'status', 'walkforward', 'all_flat',
+            'costs', 'folds']);
+        expect(costs2x.parseFile(JSON.stringify(file)).folds.every(f => f.flat && f.run_id === null)).toBe(true);
+        // A file with a traded fold has no all_flat field at all
+        expect(Object.keys(costs2x.buildFile({id: 'c', writer: 'w', walkForward: source,
+            costs: {feePerSideUsd: 4.6, slippageTicks: 4}, folds}))).not.toContain('all_flat');
+    });
+
+    test('an all_flat file that lists a traded fold, names a cost, or holds another all_flat value is refused', () => {
+        const traded = {fold: 1, test_from: '2021-01-01T00:00:00.000Z', test_to: '2021-04-01T00:00:00.000Z',
+            flat: false, selected: 'c01', source_run_id: 'f01-test-c01', run_id: 'f01-test-c01-costs2x',
+            trial_id: 'tr_0000000000000001', ledger_sha256: 'c'.repeat(64)};
+        const file = costs2x.buildFile({id: 'c', writer: 'w', walkForward: source, costs: null,
+            folds: [costs2x.foldEntry(flat)]});
+        const edit = (change) => {
+            const doc = JSON.parse(JSON.stringify(file));
+            change(doc);
+            return JSON.stringify(doc);
+        };
+        expect(() => costs2x.parseFile(edit(d => { d.folds = [traded]; })))
+            .toThrow(/says all_flat but lists a fold that is not flat/);
+        expect(() => costs2x.parseFile(edit(d => { d.costs.feePerSideUsd = 4.6; })))
+            .toThrow(/is all_flat and must name no fee or slippage/);
+        expect(() => costs2x.parseFile(edit(d => { d.all_flat = false; })))
+            .toThrow(/all_flat, when present, must be true/);
+        expect(() => costs2x.parseFile(edit(d => { d.costs.funding_doubled = true; })))
+            .toThrow(/funding_doubled must be false/);
+        // Without all_flat, the file needs its costs as before
+        expect(() => costs2x.parseFile(edit(d => { delete d.all_flat; }))).toThrow(/needs numeric/);
+    });
 });
 
 describe('a futures walk-forward through the doubled-cost command and the futures scoring', () => {

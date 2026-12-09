@@ -11,8 +11,9 @@ Code: `src/backtest/futuresscore.js` (the pooling and the criteria), `scripts/ev
 It reuses `stitchedscore.js` (A1 to A7 and the random entry), `overfitting.js` (B1 to B3), `riskbar.js` and
 `riskbar-read.js` (C1 to C4 and the walk-forward folder readers); it holds no second copy of a formula.
 Tests: `__tests__/eval.futuresscore.unit.test.js` (the pooling against hand-worked figures, six synthetic cells through
-every criterion and each way to fail) and `__tests__/eval.futuresscore.run.unit.test.js` (a real walk-forward folder
-read as each of the six cells, and the command).
+every criterion and each way to fail), `__tests__/eval.futuresscore.run.unit.test.js` (a real walk-forward folder
+read as each of the six cells, and the command) and `__tests__/eval.futuresscore.allflat.unit.test.js` (an all-flat
+walk-forward folder through the doubled-cost command, the score, the command and the gate's recompute).
 
 **What it needs.** The six walk-forwards (`es`, `nq`, `gc`, each `daily` and `hourly`) in the walk-forward format of
 [backtest-walkforward.md](backtest-walkforward.md), each with its doubled-cost output
@@ -119,6 +120,29 @@ replaced by "kept privately", plus `eval/futures-records.sha256`. The full repor
 
 A criterion that cannot be computed counts as not passing and says why (`not computable: ...`). B2 has no "not
 applicable" case here: the test always has four parameter sets.
+
+**A cell whose every fold was flat** (issue #598). Go/no-go section 3: a flat fold has "no test run, zero trades and
+zero return over its 3 months, kept in the stitched result (never skipped)". Such a cell's doubled-cost output is the
+all-flat file ([backtest-walkforward.md](backtest-walkforward.md), "The doubled-cost output file"), and the score reads
+the cell as follows; nothing else changes, no criterion is added and no threshold moves:
+
+- A1 to A7: it adds no trade, no doubled-cost trade and no random-entry run to its groups.
+- A8: its instrument's total R is the other cell's; an instrument whose two cells were both flat has no out-of-sample
+  trade and fails ("An instrument with no OOS trade fails", pre-registration section 6).
+- B1 and B3: its weekly net R and its random-entry weekly series are zero in every week of its test windows, so the
+  pooled series add zeros for it instead of being "not computable".
+- B2: its training trials ran, so its columns are added as for any cell.
+- C1 to C4: it holds its USD 1,000,000 at a zero return at every daily point of its windows, in the series and in the
+  doubled-cost series.
+
+When every cell is flat, the pooled result has zero trades: A2 and A3 fail on their values, C2 passes on a zero
+drawdown, B2 is computed from the training trials, and every other criterion cannot be computed and is not passing. The
+status is `fail` and the command exits 1, not 2: zero trades is a result, not an input error. The holdout gate's
+recompute (#529) runs this same code, so it gets the same record from the same inputs.
+
+A cell with no test run names no dataset manifest (`inputs.<cell>.dataset_manifest_sha256` is empty), so the record's
+`provenance.dataset_manifest_sha256` is null whenever a cell was all flat (see `dataset_manifest_note`), and the holdout
+gate's manifest check refuses that record. That check is unchanged; issue #600 holds the options.
 
 ## Limits
 

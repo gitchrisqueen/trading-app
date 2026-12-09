@@ -331,6 +331,113 @@ describe('A pooled pass can be carried by one market; A8 says no', () => {
     });
 });
 
+/**
+ * A cell whose every fold was flat, as `readCell` reads it: no test run, so no trade, no doubled-cost trade, no random
+ * entry and no input check of a run; zero in every week of its weekly and random-entry series; a zero return at every
+ * daily point of its windows (go/no-go section 3: "zero trades and zero return", "never skipped"). Its training trials
+ * ran, so its B2 columns stay.
+ */
+function flatCell(cell) {
+    const zeros = () => RB.joinSegments(WINDOWS.map((w, k) => {
+        const returns = [];
+        for (let t = w.from_ms + DAY; t <= w.to_ms; t += DAY) returns.push({time: t, r: 0});
+        return {fold: k + 1, from_ms: w.from_ms, to_ms: w.to_ms, returns};
+    }));
+    const weeks = (s) => Object.assign({}, s, {values: s.values.map(() => 0)});
+    return Object.assign({}, cell, {trades: [], trades2: [], random: {random_entry: [], entry_cost_bound: []},
+        checkLists: [], configChecks: [], weekly: weeks(cell.weekly), bench: weeks(cell.bench), series: zeros(),
+        doubled: {series: zeros(), missing: null}});
+}
+
+/** The six cells with `flat` (cell keys) all-flat. */
+const withFlat = (flat, options) => makeCells(options).map(c => (flat.includes(c.key) ? flatCell(c) : c));
+
+describe('a cell whose every fold was flat enters the pool as zero trades and zero return (#598)', () => {
+    const byId = (g) => Object.fromEntries(g.criteria.map(c => [c.id, c]));
+    let result;
+    let cells;
+    beforeAll(() => {
+        cells = withFlat(['es-daily']);
+        result = F.scoreCells(cells, LEDGER);
+    }, 120000);
+
+    test('the pool is scored: its trades are the other five cells\', every criterion is computed as written', () => {
+        const others = cells.filter(c => c.key !== 'es-daily');
+        expect(result.pooled.trades).toBe(sum(others.map(c => c.trades.length)));
+        expect(result.cells.map(g => g.trades)).toEqual(cells.map(c => c.trades.length));
+        expect(result.cells[0]).toMatchObject({label: 'es-daily', trades: 0});
+        expect(result.status).not.toBe('input_error');
+        // B1 and B3 add the flat cell's zero weeks: computed, not "not computable"
+        const pooled = byId(result.pooled);
+        for (const id of ['B1', 'B3']) {
+            expect(Number.isFinite(pooled[id].value)).toBe(true);
+            expect(pooled[id].detail).not.toMatch(/not computable/);
+        }
+        expect(result.pooled.statistics.dsr.weeks).toBe(cells[1].weekly.values.length);
+        // The pooled result here is the five cells' edge, A8 included: a flat cell does not stop a pass
+        expect(result).toMatchObject({status: 'pass', passes: true, failed: []});
+    });
+
+    test('the zero weeks are added, not skipped: the pooled weekly R is the other five cells\' sum', () => {
+        const five = F.sumWeekly(cells.slice(1).map(c => c.weekly));
+        const six = F.sumWeekly(cells.map(c => c.weekly));
+        expect(six).toEqual(five);
+        expect(six.weeks).toBe(cells[0].weekly.values.length);
+    });
+
+    test('the combined account holds the flat cell\'s USD 1,000,000 at a zero return (C1 to C4)', () => {
+        // Each day's return is the five cells' P&L over all six cells' equity: the flat cell holds its equity
+        const five = F.combineAccounts(cells.slice(1).map(c => c.series));
+        const six = F.combineAccounts(cells.map(c => c.series));
+        expect(six.returns.length).toBeGreaterThanOrEqual(five.returns.length);
+        const first = cells.slice(1).map(c => c.series.returns.find(x => x.time === six.returns[0].time));
+        const pnl = sum(first.map(x => (x ? x.r : 0) * F.START_EQUITY_USD));
+        expect(six.returns[0].r).toBeCloseTo(pnl / (6 * F.START_EQUITY_USD), 12);
+        expect(byId(result.pooled).C4.pass).toBe(true);
+    });
+
+    test('A8 of an instrument is its two cells together: the flat cell adds no trade and no R', () => {
+        const es = result.instruments[0];
+        const hourly = result.cells.find(g => g.label === 'es-hourly');
+        expect(es).toMatchObject({label: 'ES', trades: hourly.trades});
+        expect(es.total_r).toBeCloseTo(hourly.total_r, 12);
+        expect(byId(es).A8).toMatchObject({pass: hourly.total_r > 0, detail: `${hourly.trades} trades`});
+    });
+
+    test('an instrument whose two cells were both flat has no OOS trade and fails A8; the test fails', () => {
+        const r = F.scoreCells(withFlat(['gc-daily', 'gc-hourly']), LEDGER);
+        expect(r.instruments[2]).toMatchObject({label: 'GC', trades: 0});
+        expect(byId(r.instruments[2]).A8).toMatchObject({pass: false, value: null, detail: '0 trades'});
+        expect(r.a8.map(x => [x.instrument, x.pass])).toEqual([['ES', true], ['NQ', true], ['GC', false]]);
+        expect(r.failed).toContain('A8');
+        expect(r).toMatchObject({status: 'fail', passes: false});
+        expect(r.status).not.toBe('input_error');
+    }, 120000);
+
+    test('every cell flat: zero trades, every criterion that cannot be computed is not passing, a fail', () => {
+        const r = F.scoreCells(withFlat(KEYS), LEDGER);
+        expect(r).toMatchObject({status: 'fail', passes: false});
+        expect(r.pooled.trades).toBe(0);
+        expect(r.pooled.checks).toEqual([]);                                   // no input error
+        for (const g of [r.pooled, ...r.instruments, ...r.cells]) {
+            for (const c of g.criteria.filter(x => x.value === null)) expect([g.label, c.id, c.pass]).toEqual(
+                [g.label, c.id, false]);
+        }
+        const pooled = byId(r.pooled);
+        expect(pooled.A2).toMatchObject({value: 0, pass: false});
+        expect(pooled.A3).toMatchObject({value: 0, pass: false});
+        expect(r.a8.every(x => x.pass === false && x.detail === '0 trades')).toBe(true);
+        expect(r.failed).toEqual(expect.arrayContaining(['A1', 'A2', 'A3', 'A5', 'A6', 'A7', 'A8', 'B1', 'B3', 'C1',
+            'C3', 'C4']));
+        // Only two are computed and hold: C2 (no drawdown, no halt) and B2 (the training matrix, which flat folds have)
+        expect(r.pooled.criteria.filter(c => c.pass).map(c => [c.id, c.value])).toEqual([['B2', expect.any(Number)],
+            ['C2', 0]]);
+        expect(pooled.B1.detail).toMatch(/^not computable: zero_return_variance/);
+        expect(pooled.C1.detail).toBe('not defined: daily returns have no variance');
+        expect(pooled.C3).toMatchObject({value: 0, pass: false});
+    }, 120000);
+});
+
 describe('the ways a pooled criterion fails', () => {
     const pooled = (cells) => F.scoreGroup('pooled', 'pooled', cells, LEDGER);
     const failedOf = (g) => Object.fromEntries(g.criteria.filter(c => !c.pass).map(c => [c.id, c]));
