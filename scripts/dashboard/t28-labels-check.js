@@ -9,15 +9,16 @@
  *
  *   gh issue view 418 -R gitchrisqueen/trading-app --json body | node scripts/dashboard/t28-labels-check.js
  *
- * Prints how many checklist lines have a label and lists each line that has none, for the operator's terminal (the
- * dashboard shows such a line as `New step (label pending)`). Exit code: 0 every line has a label, 1 at least one has
- * none, 2 the input is not an issue JSON with a body.
+ * Matches each line by its lead with the dashboard's own rule (`labelKey`). Prints how many checklist lines have a
+ * label, lists each line that has none (the dashboard shows such a line as `New step (label pending)`) and each line
+ * whose lead repeats an earlier line's, for the operator's terminal. Exit code: 0 every line has a label of its own,
+ * 1 at least one has none or shares a lead, 2 the input is not an issue JSON with a body.
  */
 
 'use strict';
 
 const fs = require('fs');
-const {checklistLines, T28_LABELS} = require('../../src/dashboard/t28titles');
+const {checklistLines, labelKey, labelOf, PENDING_LABEL} = require('../../src/dashboard/t28titles');
 
 /** @returns {number} the exit code; `log` gets every output line */
 function check(text, {log = console.log} = {}) {
@@ -31,12 +32,17 @@ function check(text, {log = console.log} = {}) {
         log('t28 labels: the input is not an issue JSON with a body');
         return 2;
     }
-    const keys = new Set(T28_LABELS.map(([line]) => line));
     const lines = checklistLines(body);
-    const missing = lines.filter((l) => !keys.has(l.text));
+    const missing = lines.filter((l) => labelOf(l.text) === PENDING_LABEL);
+    const seen = new Set();
+    const twins = lines.filter((l) => {
+        const key = labelKey(l.text);
+        return seen.has(key) || !seen.add(key);
+    });
     log(`t28 labels: ${lines.length - missing.length} of ${lines.length} checklist lines have a label`);
     missing.forEach((l) => log(`no label: ${l.text}`));
-    return missing.length ? 1 : 0;
+    twins.forEach((l) => log(`same key as another line: ${l.text}`));
+    return missing.length || twins.length ? 1 : 0;
 }
 
 module.exports = {check};

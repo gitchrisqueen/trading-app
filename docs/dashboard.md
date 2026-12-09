@@ -44,9 +44,11 @@ node scripts/dashboard/export.js \
 - **Carry testnet account.** The newest `status` line, the fills, refusals and cancels (last 50), and `alerts_24h`:
   refusals plus STATUS lines whose outcome is not `filled`, `hold` or `skip`, in the last 24 hours. Unjudged.
 - **Futures test (T28).** Only the `- [ ]` / `- [x]` lines of the #418 body, and only as a plain-English label with
-  its done state. The labels live in `src/dashboard/t28titles.js`, keyed by each line's exact text as it read on
-  2026-12-08. A label has no digit, no issue number and no result word. A line with no label (a new step, or an edited
-  one) shows as `New step (label pending)`, so a result, figure or issue number typed into the issue never reaches the
+  its done state. The labels live in `src/dashboard/t28titles.js`, keyed by each line's lead: its text (backticks and
+  bold removed, spaces collapsed) up to its first `:` or ` (`, whichever comes first. A note appended after the lead
+  when a step is ticked keeps the label. A label has no digit, no issue number and no result word. A line with no
+  label (a new step, or one whose lead was edited) shows as `New step (label pending)`, so a result, figure or issue
+  number typed into the issue never reaches the
   page, and the exporter logs one line with the count (`<N> of the #418 steps have no label`). The test uses licensed
   market data, so its numbers stay private: the page says so, reads no T28 result, and `results_published` is always
   false. When it ends, the page shows only the verdict word.
@@ -57,7 +59,8 @@ node scripts/dashboard/export.js \
   gh issue view 418 -R gitchrisqueen/trading-app --json body | node scripts/dashboard/t28-labels-check.js
   ```
 
-  It lists each line with no label and exits 1 when there is one. Add a label for each line by pull request, and
+  It lists each line with no label, and each line whose lead repeats another line's, and exits 1 when there is one.
+  Add a label for each line by pull request (reword a lead in the issue if two lines share one), and
   refresh the snapshot `__tests__/fixtures/dashboard/issue418-checklist.json` in the same pull request.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
