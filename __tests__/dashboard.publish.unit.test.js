@@ -596,7 +596,7 @@ describe('the acknowledged-risk switch of the export self-check (ruling 297)', (
 
     test('any other non-empty value is a usage error: one ALERT, exit 2, no export', () => {
         const t = fetched(marked());
-        [`${SWITCH} `, 'not-in-force-accepted-ruling-294', 'yes', '1', SWITCH.toUpperCase()].forEach((value) => {
+        [`${SWITCH} `, 'not-in-force-accepted', 'yes', '1', SWITCH.toUpperCase()].forEach((value) => {
             [[], ['--dry-run']].forEach((args) => {
                 const r = stage(t, 'export', {DASHBOARD_EXPORT_ISOLATION: value, DASHBOARD_NOW: args.length ?
                     new Date(t.files.nowMs).toISOString() : undefined}, args);
