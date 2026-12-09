@@ -52,7 +52,7 @@ timeout --signal=TERM 4h node --max-old-space-size=12000 scripts/eval/futures-sc
 `FUTURES_RECORDS_DIR`) names it, and `--out` defaults to `<records-dir>/fsd-scores`. The store must pass the shape
 check (mode 0700, a git repository with no remote, outside this repository), and the output folder and every cell's
 `--walkforward`, `--costs2x` and `--log` must be inside it (`OUTSIDE_RECORDS`); a refusal there reads and writes
-nothing. Commit the score in the store, then publish the hashes (`npm run eval:futures-records -- --write`, a PR with
+nothing. Commit the score in the store, back the store up (`--backup`, [futures-holdout.md](futures-holdout.md)), then publish the hashes (`npm run eval:futures-records -- --write`, a PR with
 `eval/futures-records.sha256` only). The printout holds every figure: keep it in the store too (for example
 `... | tee $R/fsd-logs/score-a1.log`), never in a public issue, PR or comment. In public only the verdict word, with no
 number.

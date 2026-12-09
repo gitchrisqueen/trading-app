@@ -237,7 +237,9 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 
 0. Create the private records store, outside the repository, once ([futures-holdout.md](futures-holdout.md), "Where
    the T28 records live"): `mkdir <records-dir> && chmod 700 <records-dir> && git -C <records-dir> init`, and add no
-   remote. Every output below goes there; nothing data-derived is written in the repository.
+   remote. Every output below goes there; nothing data-derived is written in the repository. After every store
+   commit below, back the store up (`npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`,
+   `<backup-dir>` a private folder, mode 0700, outside the repository and the store; futures-holdout.md has the codes).
 
 1. Fetch the dataset ([cme-futures-data.md](cme-futures-data.md); the key comes from the environment variable
    `DATABENTO_API_KEY`, never from a file in the repo; `data/` is gitignored). Price it first, then fetch the freeze
@@ -271,7 +273,8 @@ check first that `git status --porcelain` prints nothing. The walk-forward, its 
 store (issue #572): `FUTURES_RECORDS_DIR` names it, the walk-forward writes `<records-dir>/walkforward/<id>/` and
 `<records-dir>/eval/trials/fsd-*.jsonl`, and the log is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
 with no store is refused before it writes anything (`RECORDS_DIR_MISSING`), and so is a trial of an `fsd-` family or
-writer into the repository's ledger (`PRIVATE_LEDGER`). Commit the store after each cell.
+writer into the repository's ledger (`PRIVATE_LEDGER`). Commit the store after each cell, then back it up with
+`--backup`.
 `set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
 time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
 
