@@ -38,17 +38,33 @@ For detailed documentation on the trading strategy and how to configure the bot,
     ```sh
     docker run -d --name trading-bot-container trading-bot
     ```
+    The image builds the app and runs `npm start`. As written, the container gets no settings, so it starts with the
+    logic type `none` and serves nothing you can reach. Pass the settings described in Usage with `-e NAME=value`
+    (for example `-e LOGIC_TYPE=deribit`, `-e PORT=...` and `-e HOST=...`) and publish the port with `-p`.
 
 ### Shell scripts (legacy deployment helpers)
 
-The `shell_scripts` directory holds Bash helpers from the earlier Docker deployment on AWS servers. They are not used
-by the current paper and testnet tests. Run them with Bash from the repository root, for example
-`bash shell_scripts/taillAllContainers.sh`. The ones that read settings take them from a `.env` file in the
-repository root.
+The `shell_scripts` directory holds Bash helpers from the owner's earlier Docker deployment on AWS servers. They are
+not used by the current paper and testnet tests, and they only work with the owner's servers and accounts: they are
+kept for reference, not meant to be run by others. They are run with Bash from the repository root, for example
+`bash shell_scripts/taillAllContainers.sh`.
 
-- `start_tradingapp.sh`: asks whether to build and push the Docker image, which deployment to start (Intra-Day,
-  Hourly or Daily) and whether it trades on the test or the live exchange, then starts that container on its server
-  over SSH. Live trading uses real money; it is the repository owner's decision and is off.
+What they need, by name only: a `.env` file in the repository root with `SEVER_1_IP`, `SEVER_2_IP` and
+`SEVER_3_IP` (spelled that way in the scripts), `TEST_CLIENT_KEY_1` to `_3`, `TEST_SECRET_1` to `_3`,
+`CLIENT_KEY_1` to `_3`, `SECRET_1` to `_3`, `DERIBIT_TEST_URL`, `DERIBIT_LIVE_URL` and `PORT`; an
+`aws_docker_config.json` file in the repository root (not in the repository); the SSH key
+`~/.ssh/aws_trading_app_keypair.pem`; and servers that accept `ec2-user` over SSH.
+
+- `start_tradingapp.sh` asks, in order:
+  1. whether to build the Docker image and push it to `frostbyte07/btc-trading-app:latest` on Docker Hub. That push
+     needs the owner's Docker Hub login, so anyone else answers No (releases are published by the Release workflow);
+  2. which deployment (Intra-Day, Hourly or Daily), which picks its server and keys from `.env`;
+  3. test or live. Live uses the live keys from `.env` and trades real money; only the owner decides to do that;
+  4. where to launch: `local` runs the deployment on this machine, `aws` runs it on that deployment's server over SSH.
+
+  Either way the deployment stops and removes every Docker container whose name contains `TradingApp`, pulls the
+  image and starts it, starts a Watchtower container (with `sudo`), removes every pending `at` job, and writes
+  `~/aws_docker_config.json` and `~/restart-docker-containers.sh` into the home folder of the machine it runs on.
 - `loginAWS.sh`: asks which server, then opens an SSH session on it, optionally following the TradingApp container
   logs.
 - `restart-docker-containers.sh`: restarts every Docker container whose name contains `TradingApp` (run on the
@@ -65,8 +81,9 @@ npm install
 
 ### Usage
 
-To start the trading bot, run:
+`npm start` runs the compiled app in `lib/`, so build it first:
 ```sh
+npm run build
 npm start
 ```
 
