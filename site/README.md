@@ -8,7 +8,8 @@ in this folder. GitHub Pages serves it once the owner turns Pages on; until then
 
 The owner, to follow the tests through the whole testing period, and anyone who finds the repository: the page is
 public. It is a status page, not a result. Nothing on it is judged: the carry paper test is judged once, at the end,
-by its evaluation, and the futures test shows no result before its results pull request merges.
+by its evaluation, and the futures test uses licensed market data, so its numbers stay private; when it ends, the page
+shows only the verdict: passed or failed.
 
 ## The data contract
 
@@ -84,7 +85,8 @@ three stages, one unit each, so that no JavaScript from the repository ever runs
   force" below), the checkout and `in/` are read only to it, so it cannot change `publish.sh`, `.git/config`, hooks,
   refs or objects that the push stage uses next, and `out/` is the only folder it writes. Its own process can still
   see other processes of the same user: in a user manager it is not isolated from the owner's other files and
-  processes, and it refuses to run there.
+  processes, and it refuses to run there, unless the owner sets the acknowledged-risk switch ("The acknowledged-risk
+  switch" below).
 - The push stage pushes only `out/dashboard.json` written after this run's fetch (at most an hour ago), and only a
   regular file (never a symlink, nor one in a symlinked `out/`), as the only file of a new commit with no parent,
   to `dashboard-data` only, with `--force-with-lease`. It fetches the branch back and checks with git that it holds
@@ -160,8 +162,9 @@ classic rule, if there is one, must show `true`. If an administrator may bypass 
 7. Run both probes in "Check that the sandbox is in force" below. Go on only when they show what that section
    expects. Otherwise follow its remedy; if the remedy is not possible, stop here and leave the timer disabled.
    Probe 2 always fails in a user manager, because every process there runs as the same user. So the user-unit
-   copies serve only the dry run and the probes: a real run of their export stage always refuses. Steps 8 to 10 are
-   the user-manager form; on a host that takes the remedy, follow "System-unit install" below instead.
+   copies serve only the dry run and the probes: a real run of their export stage always refuses, unless the owner
+   sets the acknowledged-risk switch ("The acknowledged-risk switch" below). Steps 8 to 10 are the user-manager form;
+   on a host that takes the remedy, follow "System-unit install" below instead.
 8. A user timer runs only while the user's manager runs: if the user is not always logged in, enable lingering
    (`loginctl enable-linger <user>`).
 9. Run once by hand, outside the decision window: `systemctl --user start dashboard-publish-fetch.service`, then read
@@ -186,6 +189,7 @@ classic rule, if there is one, must show `true`. If an administrator may bypass 
 | `<SHADOW_STATE_DIR>` | the carry testnet account's state folder (the order log) | export |
 | `<DENY_DIR>` | the folder of the private denylist file | export |
 | `<NODE_PREFIX>` | the folder that holds `DASHBOARD_NODE`, bound read-only; when node is under `/usr`, put `/usr` | export |
+| `<EXPORT_ENV_FILE>` | only with the acknowledged-risk switch: the export's own EnvironmentFile (The acknowledged-risk switch, below); otherwise leave its line commented | export |
 
 The chain needs `OnSuccess=` and `OnFailure=` (systemd 249 or newer); `systemd-analyze --user verify` in step 6 shows
 an older manager.
@@ -277,7 +281,44 @@ list):
 2. Run the publisher under the system manager instead, with the export under an account of its own (System-unit
    install, below; it needs root). There `ProtectProc=invisible` hides the owner's processes from the export.
 3. If neither is possible, stop: leave the timer disabled and run no real stage. The dry run (Install, step 5) stays
-   available to check the data.
+   available to check the data. The one exception is the switch below, when the owner accepts the risk.
+
+#### The acknowledged-risk switch
+
+Ruling 297 accepts the risk on one host, for now: the three stages run as user units, and the export runs although
+its isolation is not in force. The owner turns that on with a switch that only the export unit reads:
+
+1. Create the export's own EnvironmentFile outside the clone, mode 0600 (`install -m 600 /dev/null
+   <EXPORT_ENV_FILE>`), holding the one line `DASHBOARD_EXPORT_ISOLATION=not-in-force-accepted-ruling-297`.
+2. In the export unit's copy, uncomment `#EnvironmentFile=<EXPORT_ENV_FILE>` and put that file's path there. Then
+   `systemctl --user daemon-reload`.
+
+Never put the switch in `<ENV_FILE>`, in the fetch or push unit, or in the manager's environment: the fetch and push
+stages hold the credential, and refuse the switch with `ALERT dashboard | DASHBOARD_EXPORT_ISOLATION is set in the
+<stage> stage, nothing run | ...` and exit 2, so the run stops before anything is fetched or pushed. Any value other
+than the exact one above is refused in the export stage the same way.
+
+What the switch means: a real export skips only the refusal described above (a writable checkout, `.git` or `in/`, a
+visible home `.config`, or another process within reach). The export, which runs the repository's JavaScript, can then
+read and write its user's files, including the checkout and `in/` that the push stage runs next, and the token's
+source on disk (the gh login or the token file), and it can see its user's other processes. What it does not change:
+the token is never in the export's environment. The export unit has no token source and unsets `GH_TOKEN` and
+`GITHUB_TOKEN`, and the export refuses to start, switch or not, when `GH_TOKEN`, `GITHUB_TOKEN` or any exported
+variable whose name holds `TOKEN` (in any case) is set and not empty. Every other check of the three stages runs as
+before.
+
+With the switch set, every export run prints this one line before the exporter starts:
+
+```text
+WARN dashboard | export isolation is not in force (ruling 297): it runs with its user's files and processes visible
+```
+
+It starts with `WARN`, not `ALERT`, because the run goes on: an `ALERT` line means a failed run that published
+nothing, and a host that alerts on `ALERT` lines would then report every good run as failed. Find it with
+`journalctl --user -u dashboard-publish-export.service -o cat | grep '^WARN dashboard'`.
+
+The acceptance lasts until the host fix after the carry tests end (the remedy above). Then comment the line again,
+`trash` the export's EnvironmentFile, run `systemctl --user daemon-reload`, and run both probes again.
 
 #### System-unit install
 

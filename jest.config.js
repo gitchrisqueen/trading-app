@@ -342,6 +342,13 @@ module.exports = {
             "functions": 99,
             "lines": 99
         },
+        // The backup of the private records store (issue #580): measured 99.17 / 96.36 / 100 / 100.
+        "**/src/backtest/recordsbackup.js": {
+            "statements": 98,
+            "branches": 92,
+            "functions": 100,
+            "lines": 99
+        },
         // Futures holdout command (issue #441): measured 98.63 / 92.35 / 96.22 / 98.82.
         "**/src/backtest/futuresholdout.js": {
             "statements": 98,
@@ -354,6 +361,13 @@ module.exports = {
             "statements": 99,
             "branches": 97,
             "functions": 99,
+            "lines": 99
+        },
+        // Synthetic CME futures set (issue #570): measured 99.49 / 93 / 100 / 100.
+        "**/src/backtest/syntheticfutures.js": {
+            "statements": 99,
+            "branches": 92,
+            "functions": 100,
             "lines": 99
         },
         // CME symbology cross-check (issue #484): measured 100 / 96 / 100 / 100.

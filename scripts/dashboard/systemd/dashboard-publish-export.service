@@ -18,6 +18,13 @@
 # manager ProtectProc= and ProcSubset= are not supported (systemd.exec), so the export can then reach the owner's
 # other files and processes. It must then run under its own account (site/README.md); until then it refuses.
 #   <FAILURE_UNIT>      the unit to start when this stage fails (site/README.md, "Placeholders")
+#
+# Ruling 297, the acknowledged-risk switch (site/README.md, "The acknowledged-risk switch"): on a host where the
+# owner accepts that risk, uncomment the EnvironmentFile line below and put there <EXPORT_ENV_FILE>, a file only this
+# unit reads (mode 0600, outside the checkout) holding the one line
+#   DASHBOARD_EXPORT_ISOLATION=not-in-force-accepted-ruling-297
+# A real export then runs where it would refuse, with its user's files and processes visible, and prints one WARN
+# line every run. Never put the switch in <ENV_FILE>: the fetch and push stages read it, and refuse the switch.
 
 [Unit]
 Description=Dashboard publish, stage 2 of 3: export dashboard.json (no credential, no network, no test state written)
@@ -29,6 +36,7 @@ Type=oneshot
 TimeoutStartSec=300
 WorkingDirectory=<CHECKOUT>
 EnvironmentFile=<ENV_FILE>
+#EnvironmentFile=<EXPORT_ENV_FILE>
 Environment=PATH=/usr/bin:/bin
 ExecStart=/bin/bash <CHECKOUT>/scripts/dashboard/publish.sh --stage export
 NoNewPrivileges=yes

@@ -75,6 +75,9 @@ function setUp(exporter = `process.exitCode = require(${JSON.stringify(EXPORT)})
 function stage(t, name, env = {}, args = ['--dry-run']) {
     const inherited = Object.assign({}, process.env);
     delete inherited.INVOCATION_ID;
+    // The export refuses any variable whose name holds TOKEN, so none comes from the test runner's environment.
+    Object.keys(inherited).filter((k) => /token/i.test(k) || k === 'DASHBOARD_EXPORT_ISOLATION')
+        .forEach((k) => delete inherited[k]);
     const full = Object.assign(inherited, {
         PATH: `${t.bin}${path.delimiter}${process.env.PATH}`,
         DASHBOARD_REVIEWED_COMMIT: t.commit, DASHBOARD_NODE: process.execPath, DASHBOARD_STATE_DIR: t.state,
@@ -539,6 +542,119 @@ describe('a real (non-dry) run, against a temporary origin only (#533, #557)', (
     });
 });
 
+describe('the acknowledged-risk switch of the export self-check (ruling 297)', () => {
+    const SWITCH = 'not-in-force-accepted-ruling-297';
+    const WARN = "WARN dashboard | export isolation is not in force (ruling 297): it runs with its user's files and " +
+        'processes visible';
+    const NO_SANDBOX = alertOf("the export can write the checkout or in/, or reach its user's other files and " +
+        'processes, nothing run', 'it is isolated from the bus and network only: run it under its own account as ' +
+        'site/README.md says');
+    const TOKEN_SET = alertOf('a GitHub token is set in the export stage, nothing run',
+        'remove the token source from the export unit');
+    const usage = (name) => alertOf(`DASHBOARD_EXPORT_ISOLATION is set in the ${name} stage, nothing run`,
+        `set it only in the export unit's own EnvironmentFile, ${again(name)}`);
+    const BAD_VALUE = alertOf('DASHBOARD_EXPORT_ISOLATION is not the value ruling 297 names, nothing run',
+        `set it to ${SWITCH} in the export unit's own EnvironmentFile, or remove it, ${again('export')}`);
+    // A real export: no DASHBOARD_NOW and no token. The stand-in exporter marks its start on standard error and dates
+    // the sources by the real clock, since a real run passes no --now.
+    const realExport = (t, extra = {}) => stage(t, 'export', Object.assign({DASHBOARD_NOW: undefined}, extra), []);
+    const marked = () => setUp(fakeExport(`(doc, now) => { doc.generated_at = iso(now); ${FRESH}; }`)
+        .replace("Date.parse(arg('--now'))", "(process.argv.includes('--now') ? Date.parse(arg('--now')) : Date.now())")
+        .replace(/^/, "process.stderr.write('exporter started\\n');\n"));
+    const fetched = (t) => {
+        clockAt(t, '1200');
+        expect(stage(t, 'fetch', {DASHBOARD_TEST_ORIGIN: t.origin, GH_TOKEN: 'test-token', DASHBOARD_NOW: undefined},
+            []).code).toBe(0);
+        return t;
+    };
+    const warnings = (r) => r.err.split('\n').filter((l) => /^WARN\b|ruling 297/.test(l));
+
+    test('unset (or empty), a real export where the sandbox is not in force still refuses, as before', () => {
+        const t = fetched(marked());
+        [{}, {DASHBOARD_EXPORT_ISOLATION: ''}].forEach((env) => {
+            const r = realExport(t, env);
+            expect([r.code, r.alerts, warnings(r)]).toEqual([1, [NO_SANDBOX], []]);
+            expect(r.err).not.toContain('exporter started');
+        });
+        expect(fs.readdirSync(path.join(t.state, 'out'))).toEqual([]);
+    });
+
+    test('the exact value: one WARN line before the exporter starts, then the real export runs', () => {
+        const t = fetched(marked());
+        // The checkout is writable and the real /proc shows this test's process: both refuse without the switch.
+        const r = realExport(t, {DASHBOARD_EXPORT_ISOLATION: SWITCH});
+        expect([r.code, r.alerts, warnings(r)]).toEqual([0, [], [WARN]]);
+        const lines = r.err.split('\n');
+        expect(lines.indexOf(WARN)).toBeLessThan(lines.indexOf('exporter started'));
+        expect(lines.indexOf(WARN)).toBeGreaterThanOrEqual(0);
+        expect(fs.existsSync(outFile(t))).toBe(true);
+        // Every run, the dry run too, and the line never names a path.
+        const d = stage(t, 'export', {DASHBOARD_EXPORT_ISOLATION: SWITCH});
+        expect([d.code, d.alerts, warnings(d)]).toEqual([0, [], [WARN]]);
+        expect(WARN).not.toMatch(/\/|ALERT/);
+    });
+
+    test('any other non-empty value is a usage error: one ALERT, exit 2, no export', () => {
+        const t = fetched(marked());
+        [`${SWITCH} `, 'not-in-force-accepted', 'yes', '1', SWITCH.toUpperCase()].forEach((value) => {
+            [[], ['--dry-run']].forEach((args) => {
+                const r = stage(t, 'export', {DASHBOARD_EXPORT_ISOLATION: value, DASHBOARD_NOW: args.length ?
+                    new Date(t.files.nowMs).toISOString() : undefined}, args);
+                expect([r.code, r.alerts, warnings(r).filter((l) => l.startsWith('WARN'))])
+                    .toEqual([2, [BAD_VALUE], []]);
+                expect(r.err).not.toContain('exporter started');
+            });
+        });
+        expect(fs.readdirSync(path.join(t.state, 'out'))).toEqual([]);
+    });
+
+    test('the switch never lets a token through: GH_TOKEN, GITHUB_TOKEN or any *TOKEN* variable still refuses', () => {
+        const t = fetched(marked());
+        const named = (name) => alertOf(`${name} is set in the export stage, nothing run`,
+            `remove it from the export unit's environment, ${again('export')}`);
+        [[{GH_TOKEN: 'x'}, TOKEN_SET], [{GITHUB_TOKEN: 'x'}, TOKEN_SET], [{NPM_TOKEN: 'x'}, named('NPM_TOKEN')],
+            [{my_Token_file: 'x'}, named('my_Token_file')]].forEach(([env, alert]) => {
+            [true, false].forEach((withSwitch) => {
+                const sw = withSwitch ? {DASHBOARD_EXPORT_ISOLATION: SWITCH} : {};
+                const r = realExport(t, Object.assign({}, sw, env));
+                expect([r.code, r.alerts, warnings(r)]).toEqual([1, [alert], []]);
+                expect(r.err).not.toContain('exporter started');
+                // The dry run refuses it too.
+                expect(stage(t, 'export', Object.assign({}, sw, env)).alerts).toEqual([alert]);
+            });
+        });
+        // An empty one holds nothing, and is no refusal.
+        expect(realExport(t, {DASHBOARD_EXPORT_ISOLATION: SWITCH, NPM_TOKEN: '', GH_TOKEN: ''}).code).toBe(0);
+        // The refusal names the variable, never its value.
+        const r = realExport(t, {DASHBOARD_EXPORT_ISOLATION: SWITCH, SOME_TOKEN: 'value-not-printed'});
+        expect(r.err).not.toContain('value-not-printed');
+    });
+
+    test('the fetch and push stages refuse the switch as a usage error, whatever its value, before anything runs',
+        () => {
+        const t = fetched(marked());
+        expect(stage(t, 'export').code).toBe(0);
+        fs.rmSync(t.ghLog, {force: true});
+        const before = remoteRefs(t);
+        ['fetch', 'push'].forEach((name) => {
+            [SWITCH, 'yes'].forEach((value) => {
+                [[], ['--dry-run']].forEach((args) => {
+                    const env = {DASHBOARD_EXPORT_ISOLATION: value, DASHBOARD_TEST_ORIGIN: t.origin,
+                        GH_TOKEN: args.length ? '' : 'test-token', DASHBOARD_NOW: args.length ?
+                            new Date(t.files.nowMs).toISOString() : undefined};
+                    const r = stage(t, name, env, args);
+                    expect([r.code, r.alerts, warnings(r).filter((l) => l.startsWith('WARN'))])
+                        .toEqual([2, [usage(name)], []]);
+                });
+            });
+        });
+        expect(ghCalls(t)).toBe('');
+        expect(localData(t)).toBe('');
+        expect(remoteRefs(t)).toBe(before);
+        expect(fs.existsSync(outFile(t))).toBe(true);
+    });
+});
+
 describe('what a real run may write to, and where the credential and node may be (#533, ruling 292)', () => {
     // The publisher runs with a credential that can write to more than this repository, so what it can write is
     // pinned here, as text: the script takes no ref, repository or workflow from its input or environment. Update a
@@ -831,9 +947,14 @@ describe('what a real run may write to, and where the credential and node may be
         ];
         shell.filter((l) => /\$\{?GH_TOKEN/.test(l)).forEach((l) => expect(allowedLines).toContain(l.trim()));
         expect(shell.filter((l) => /\$\{?GH_TOKEN/.test(l))).toHaveLength(3);
-        // Indirect expansion only in the loop that checks the configuration is set.
+        // Indirect expansion only in the loop that checks the configuration is set, and in the export's refusal of
+        // a variable whose name holds TOKEN, which tests the value and prints only the name (ruling 297).
         expect(shell.filter((l) => /\$\{!/.test(l)).map((l) => l.trim())).toEqual(
-            ['[ -n "${!v:-}" ] || { alert "$v is not set" "set it in the EnvironmentFile, $again"; return 1; }']);
+            ['[ -n "${!v:-}" ] || { alert "$v is not set" "set it in the EnvironmentFile, $again"; return 1; }',
+                '[[ "${name^^}" != *TOKEN* ]] || [ -z "${!name:-}" ] || { alert "$name is set in the export stage, ' +
+                'nothing run" \\']);
+        const fnsOf = (re) => shell.map((l, i) => (re.test(l) ? fnOf[i] : null)).filter((f) => f !== null);
+        expect(fnsOf(/\$\{!name/)).toEqual(['stage_export']);
         // The JavaScript of the node -e argument reads only standard input: no module, process, network or file.
         const reach = /require\(|import\b|child_process|process\.(env|binding|kill)|\bfetch\b|https?:|\bexec|spawn/;
         const ghConfig = /\.hosts|\.config|gh\//;
@@ -854,8 +975,14 @@ describe('what a real run may write to, and where the credential and node may be
             }
             return out;
         };
+        // compgen -e lists the exported names only, never a value: once, in the export's TOKEN refusal (ruling 297).
+        const listNames = 'names="$(compgen -e)" || { alert \'the environment could not be listed, nothing run\' ' +
+            '"check bash, $again"';
+        expect(shell.filter((l) => /compgen/.test(l)).map((l) => l.trim())).toEqual([listNames]);
+        expect(fnsOf(/compgen/)).toEqual(['stage_export']);
         const dumps = code.map(stripEnvU)
             .map((c, i) => ({l: shell[i], c}))
+            .filter(({l}) => l.trim() !== listNames)
             .filter(({c}) => /(^|[^A-Za-z0-9_-])(env|printenv|export|declare|typeset|compgen)(\s|$)/.test(c) ||
                 /(^|[;&|]\s*|^\s*)set\s*($|[;&|>])/.test(c) ||
                 /\/proc\//.test(c) || /\b(eval|source)\b|(^|\s)\.\s|\b(bash|sh)\s+-c\b|\bxargs\b/.test(c))
@@ -972,6 +1099,31 @@ describe('the unit templates (#533)', () => {
         expect(values(EXPORT_UNIT, 'ReadOnlyPaths')).toEqual([readOnly.join(' ')]);
         expect(values(EXPORT_UNIT, 'UnsetEnvironment')).toEqual(
             ['GH_TOKEN GITHUB_TOKEN NODE_OPTIONS NODE_TLS_REJECT_UNAUTHORIZED NODE_EXTRA_CA_CERTS']);
+    });
+
+    test('only the export template carries the ruling 297 switch, as one commented EnvironmentFile line', () => {
+        const lines = read(EXPORT_UNIT).split('\n');
+        expect(lines.filter((l) => /EXPORT_ENV_FILE>$/.test(l) && /EnvironmentFile=/.test(l)))
+            .toEqual(['#EnvironmentFile=<EXPORT_ENV_FILE>']);
+        const comments = lines.filter((l) => l.startsWith('#')).join('\n');
+        expect(comments).toContain('DASHBOARD_EXPORT_ISOLATION=not-in-force-accepted-ruling-297');
+        expect(comments).toMatch(/ruling 297/i);
+        // Not a setting: the template as shipped refuses, as before, until the owner uncomments the line.
+        expect(settings(EXPORT_UNIT)).not.toMatch(/EXPORT_ENV_FILE|DASHBOARD_EXPORT_ISOLATION|ruling/);
+        [FETCH, PUSH, 'dashboard-publish.timer'].forEach((s) => expect(read(s)).not.toMatch(
+            /EXPORT_ENV_FILE|DASHBOARD_EXPORT_ISOLATION|not-in-force|ruling 297/i));
+    });
+
+    test('site/README.md documents the switch, and the futures test shows only its verdict (ruling 293)', () => {
+        const readme = fs.readFileSync(path.join(ROOT, 'site', 'README.md'), 'utf8');
+        const flat = readme.replace(/\s+/g, ' ');
+        expect(flat).toContain('and the futures test uses licensed market data, so its numbers stay private; when it ' +
+            'ends, the page shows only the verdict: passed or failed.');
+        expect(flat).not.toContain('shows no result before its results pull request merges');
+        expect(readme).toContain('DASHBOARD_EXPORT_ISOLATION=not-in-force-accepted-ruling-297');
+        expect(readme).toContain('`<EXPORT_ENV_FILE>`');
+        expect(flat).toContain('WARN dashboard | export isolation is not in force (ruling 297): it runs with its ' +
+            "user's files and processes visible");
     });
 
     test('every stage carries the same hardening, and none a setting that fails a user manager start', () => {
