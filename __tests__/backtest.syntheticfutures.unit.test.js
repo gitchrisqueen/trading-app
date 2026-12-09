@@ -43,6 +43,8 @@ function digest(set) {
     return h.digest('hex');
 }
 
+// The pins are sha256 of the output: a change to the generator, the calendar table or the Node math functions moves
+// them. To re-pin after an intended change, print `digest(set)` for each root on WINDOW and paste the three values.
 describe('the synthetic set is deterministic', () => {
     test.each([
         ['ES', 3, 28440, '28f378306c1ec04028123029b662b7848c77387ede666299d6a0729e0ca0b2c9'],
@@ -143,6 +145,7 @@ describe('the command line', () => {
         [['x', 'y'], /Only one output folder/],
         [['x', '--seed', '1.5'], /--seed must be an integer/],
         [['x', '--vol-multiplier', '0'], /--vol-multiplier must be above 0/],
+        [['x', '--vol-multiplier', 'Infinity'], /--vol-multiplier must be above 0 and finite/],
     ])('%j is refused', (argv, message) => {
         const {out, print} = lines();
         expect(generator.main(argv, print)).toBe(1);

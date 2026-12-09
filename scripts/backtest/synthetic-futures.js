@@ -14,7 +14,8 @@
  * `--root ES,NQ,GC` writes the three roots into one dataset, as the pre-registered `data/cme` holds them.
  * `--from` and `--to` (exclusive, both UTC) default to the pre-registered layout, 2018-12-01 to 2026-12-07. The same
  * arguments always write the same bytes. The output folder must not exist or be empty. A full set holds about
- * 8 million bar rows and needs `NODE_OPTIONS=--max-old-space-size=6000`.
+ * 31 million bar rows for the three roots and needs `NODE_OPTIONS=--max-old-space-size=12000` (about 14 GB of free
+ * memory); one root needs less.
  */
 'use strict';
 
@@ -51,8 +52,8 @@ function parseArgs(argv) {
     }
     if (outDir === undefined) throw new Error(usage());
     if (options.seed !== undefined && !Number.isInteger(options.seed)) throw new Error(`--seed must be an integer`);
-    if (options.volMultiplier !== undefined && !(options.volMultiplier > 0)) {
-        throw new Error('--vol-multiplier must be above 0');
+    if (options.volMultiplier !== undefined && !(options.volMultiplier > 0 && Number.isFinite(options.volMultiplier))) {
+        throw new Error('--vol-multiplier must be above 0 and finite');
     }
     return {outDir, options};
 }
