@@ -17,6 +17,12 @@ block of section 10, after the engine and scoring code of section 6 ("Prerequisi
 go/no-go test was frozen in its own PR. The freeze PR adds that block and changes no other line of this document. Any
 other change after the freeze invalidates the test.
 
+**Amended before the freeze.** One amendment PR, merged before the freeze PR, wrote into this text every coordinator and
+owner ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the research-window data had been
+read for data checks only (calendar, specifications, roll anchors, missing minutes, roll references, the GC start), each
+result kept privately (Databento licence; rulings 292 and 293). No holdout bar had been read, and no strategy result of
+any S/D configuration on real ES, NQ or GC data existed (the timing runs of #528 and #570 used synthetic data).
+
 Words used below. A **cell** is one instrument with one preset: ES, NQ and GC with `daily` and `hourly` make six. A
 **parameter set** is one row of the grid of section 3. **OOS** is a cell's stitched test windows (section 4).
 **Pooled** means all six cells together; **per instrument** means one instrument's two cells together. "Go/no-go
@@ -28,7 +34,7 @@ section N" means section N of [preregistration.md](preregistration.md).
 |---|---|---|
 | Instruments | ES (E-mini S&P 500), NQ (E-mini Nasdaq-100), GC (gold), CME Globex outright futures, the held contract of section 2 | Owner decision (#418) |
 | Presets | `daily`: HTF the trade-date daily bar, ITF 60, LTF 15 minutes. `hourly`: HTF 60, ITF 15, LTF 5 minutes | T28a section 4; `src/engine/market.js` |
-| Data | Databento GLBX.MDP3 `ohlcv-1m`, `definition` and `statistics` for ES, NQ and GC, fetched with `scripts/data/fetch-databento-futures.js` ([cme-futures-data.md](../cme-futures-data.md)) from 2018-12-01 to 2026-12-07 00:00 UTC (`--to` exclusive). On 2026-12-08 Databento's data ended partway through 2026-12-07, so the fetch ends at the last whole UTC day. Futures bars are read only through the read guard of #423 (`loadFuturesBars`). The freeze block records the sha256 of the dataset's top-level `manifest.json` | One data set for every run; the data stays out of the repo |
+| Data | Databento GLBX.MDP3 `ohlcv-1m`, `definition` and `statistics` for ES, NQ and GC, fetched with `scripts/data/fetch-databento-futures.js` ([cme-futures-data.md](../cme-futures-data.md)) from 2018-12-01 to 2026-12-07 00:00 UTC (`--to` exclusive). On 2026-12-08 Databento's data ended partway through 2026-12-07, so the fetch ends at the last whole UTC day. Futures bars are read only through the read guard of #423 (`loadFuturesBars`), settlements only through `loadFuturesSettlements`. The final dataset's top-level `manifest.json` has sha256 `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98` (fetch window 2018-12-01 to 2026-12-07 00:00 UTC); the freeze block records it again | One data set for every run; the data stays out of the repo, and every record derived from it lives in the private records store (section 7) |
 | Warm-up | From 2018-12-01 at the earliest | The first day fetched |
 | Research window | 2019-05-01 00:00 UTC to 2025-12-01 00:00 UTC. All selection and every OOS figure come from it | #418 (the coordinator, under the owner's delegation); the same start as the go/no-go test |
 | Holdout | 2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC (371 days), read at most once (section 7) | The futures boundary of #418 and #423 |
@@ -46,14 +52,56 @@ section N" means section N of [preregistration.md](preregistration.md).
 - **Holidays.** Trading days come from the data. `assertReconciled` (`src/backtest/cmecalendar.js`) must pass on the
   research window before any run; a weekday with no bars and no calendar entry stops the test (go/no-go section 4,
   "Time caps": a data gap is never re-run).
+- **Session closes** (coordinator ruling of 2026-12-08, under rulings 269 and 293; #571, PR #578). A holiday or early
+  session close stays in the code only when a CME document states it: the CME Globex holiday schedules of 2018 to 2023
+  and Special Executive Reports SER-8289 and SER-9499R (`CME_SCHEDULES` and `CLOSE_RULES` in
+  `src/backtest/cmecalendar.js`; table and URLs in [cme-sessions.md](../cme-sessions.md)). On a date no listed document
+  covers, the close is the 2018 to 2023 rule pattern, labelled `rule` in `closeSources`. A close neither gives is an
+  entry of the dataset's private calendar overlay, committed to the private records store and listed by its salted
+  sha256 in `eval/futures-records.sha256`; its dates and closes never enter this repository. Every walk-forward,
+  doubled-cost run and the holdout read check the overlay against that digest before any bar is read
+  (`OVERLAY_HASH` and the other codes of cme-sessions.md). The move was checked against the reconciled calendar of
+  the research window; result kept privately.
+- **Days of mourning** (#497, superseded by #571). ES and NQ close at 08:30 CT on 2018-12-05 (CME SER-8289) and
+  2025-01-09 (CME SER-9499R). #497 first cited both notices from secondary sources; #571 read both in full through
+  their Internet Archive copies, so both are primary
+  ([research/cme-calendar-check.md](../research/cme-calendar-check.md)).
 - **Front month and roll.** `frontMonthSchedule` (`src/backtest/cmerolls.js`): decide at a session's close, effective
   at the next open, roll to the next contract when its volume in the session just ended is higher, never roll back.
   Cycles held, as [cme-sessions.md](../cme-sessions.md) gives them: ES and NQ March, June, September, December; GC
   February, April, June, August, December. `refuseDays` 5: a contract is never held on its last 5 trade dates, counted
   back from the last trading day (ES, NQ) or from first notice day (GC), and the roll is forced there.
+- **GC first notice day: the rule's date** (#499, PR #506). No definition field carries it. It is the last business
+  day of the month before the delivery month, from the code's holiday table; one secondary source states the same rule
+  (cited in research/cme-calendar-check.md), and no CME page could be read. `rollAnchorVerified` stays false for GC.
+  The ES and NQ anchors are the data's own expiration, checked against the third-Friday rule; result kept privately.
+  A CME date read later that differs is reported as a limitation (section 9); the rule does not change.
+- **The start contract** (#560, PR #565; coordinator ruling of 2026-12-08 20:05 UTC). With no earlier roll, a series
+  starts on the volume leader of its first loaded trade date among the contracts with at least 5 trade dates left
+  before their anchor (GC: before first notice), so an expiring leader is skipped and the series starts on the next
+  listed contract. It reads that one date's volume, known at its close: a one-session look-ahead on the choice of the
+  start contract only. If none qualifies the start refuses (`CONTRACT_EXPIRING`). The GC window starts where the skip
+  fires were checked on research-window data; result kept privately.
 - **Prices.** Zones are read on the difference back-adjusted series; orders and fills are on the held contract,
   unadjusted; a roll closes and reopens any position at the next open and re-places its stop and target shifted by the
   roll difference (session model section 4; #424 part b).
+- **The roll reference** (coordinator rulings of 2026-12-08 18:12 UTC and 19:17 UTC, option 1 each, under ruling 269;
+  #555, PR #556). Each roll's difference is the final settlement spread, old contract minus new, of the trade date the
+  roll was decided in (`decisionDate`), read through `loadFuturesSettlements` (`src/backtest/cmesettleref.js`). Why:
+  the check of #547 ([PR #552](https://github.com/gitchrisqueen/trading-app/pull/552)) found that the minute-based
+  gap did not agree with the exchange's settlement spread on every roll; detail kept privately. No tolerance was
+  widened.
+  - **Publication time, an assumption.** The dataset holds no publication time, so each settlement is taken as
+    published at a fixed US Central time on its trade date: **GC 12:35 CT, ES and NQ 15:30 CT** (`PUBLISHED_AT_CT`).
+    The value used is the final-flag settlement; the assumption is that the price public at that time equals it. That
+    was checked on the research window against the raw `statistics` records; result kept privately. It cannot be
+    checked on holdout rolls before the read; section 7 item 5 checks it after the read, as evidence only.
+  - **Causality.** A settlement whose assumed publication time is at or after the roll's fill (the next session's
+    17:00 CT open) is refused (`SETTLEMENT_AFTER_FILL`), and the run stops.
+  - **Fallback, counted.** When either leg has no final settlement for that trade date, the roll keeps the
+    reference-minute gap (`backadjust.js`). Every fallback is counted per root in the run manifest
+    (`futures.roll_reference`). The research-window fallback count is kept privately.
+  - Fills at a roll are unchanged: two fills at the next open, each paying the fee and slippage of section 5.
 - **RTH for ES and NQ: 08:30 to 15:00 CT** (P20, the coordinator's ruling of 2026-12-08). CME defines no RTH for these
   contracts; 15:00 CT is the cash equity close. CME's own daily settlement for both contracts uses that time: the
   settlement period is 14:59:30 to 15:00:00 CT (CME Group Client Systems Wiki, "E-Mini Standard and Poors 500
@@ -64,6 +112,16 @@ section N" means section N of [preregistration.md](preregistration.md).
   request on 2026-12-08, so that history is unverified. It does not change the rule: the prior close of T28a rule
   5.3 is the last 1-minute bar ending at or before 15:00 CT on every date, before and after 2020. **No 15:15 CT
   sensitivity run is made**: it would add trials (section 3).
+- **A gap needs a whole prior RTH** (coordinator ruling of 2026-12-08; #513, PR #516). A trade date gives no gap setup
+  when its prior RTH has more than `maxMissingMinutes` minutes with no bar (`gapSkipped` `'prior-rth-incomplete'`),
+  and, whatever that allowance, when the prior date lacks the bar of its last RTH minute (14:59 CT on a full day, its
+  own last minute on an abbreviated one; `'prior-close-bar-missing'`). The rule, fixed before any count was read:
+  `maxMissingMinutes` per root is the smallest whole number of minutes that keeps at least 95% of the research window's
+  full-calendar days, and a value above 15 for any root goes back to the coordinator. The values it gave are **0 for
+  ES, NQ and GC** (`PRODUCTS[root].maxMissingMinutes` in `src/backtest/cmecontracts.js`). The counts behind them were
+  checked; result kept privately (rulings 292 and 293). GC was counted on a provisional 07:20 to 12:30 CT window, which
+  is not a verified GC RTH; GC builds no gap setup (P14), so its value decides nothing.
+- **Late open** (P23). A trade date whose first RTH bar starts after 08:35 CT has no gap setup.
 - **GC has no RTH here**, so the gap setups are off for GC (P14).
 
 ## 3. The candidate and its grid
@@ -74,7 +132,8 @@ choice of #422, with `contextRules`, `zoneDetection`, `freshnessRules`, `scoring
 is refused by P21 and `zone_target` would break rule 6.3), `trailMode: 'off'` and `stopBufferTicks` 2. It runs on all
 six cells. Nothing else is a candidate, and no reference run is made: every extra configuration adds to N.
 
-Every open parameter of T28a section 7:
+Every open parameter of T28a section 7 (P7 worded as the spec after PR #455; P13 and P23 as the spec after PR #460,
+coordinator rulings of 2026-12-08 on #457):
 
 | # | Parameter | Value in this test | Reason |
 |---|---|---|---|
@@ -84,13 +143,13 @@ Every open parameter of T28a section 7:
 | P4 | Profit margin: R for 1 point | 2.0 | Inert: P21 and rule 6.2 make every traded setup score 2 on rule 1.2 |
 | P5 | Curve and trend timeframes | HTF curve, ITF trend | The preset roles; no new detector |
 | P6 | Arrival rule | No new opposing zone | S1 page 103; the alternative (an ATR-speed rule) has no source number |
-| P7 | `stackGap` | 0.5 x the inner zone's height | T28a default. It acts only when zones stack; a grid axis here would double the trials for a rule few setups reach |
+| P7 | `stackGap` | 0.5 x the height of the stack's current outer zone (`otaStackGapFraction`), recomputed as the stack grows | T28a default. It acts only when zones stack; a grid axis here would double the trials for a rule few setups reach |
 | P8 | Stack entry | Outermost zone | S1 page 323 |
 | P9 | Confirmation order | Market, next 1-minute open | Today's engine; S1 page 7 accepts any fixed rule |
 | P10 | `confirmationMaxSlipR` | 0.25 | Today's default |
 | P11 | Gap reference | Prior RTH close to RTH open | S1 measures gaps from the prior close |
 | P12 | Minimum gap | 0.25 x daily ATR(14) | T28a default. Gaps are an ES and NQ setup only, checked once per trade date: a small share of setups |
-| P13 | Gap trend filter | Not against the ITF trend | S1 pages 104, 105 and 110 |
+| P13 | Gap trend filter | Not against the ITF trend; STRONGUP and STRONGDOWN count as Up and Down | S1 pages 104, 105 and 110. The strong trends: coordinator ruling of 2026-12-08 (#457) |
 | P14 | GC RTH open | None: gap setups off for GC | No verified GC RTH |
 | P15 | `firstHourMode` | `record` | `bonus` breaks the 10-point map; `filter` cuts trades. Recorded and reported, decides nothing |
 | P16 | Professional gap | Off | No source defines the "prior move" |
@@ -100,6 +159,7 @@ Every open parameter of T28a section 7:
 | P20 | ES and NQ RTH | 08:30 to 15:00 CT | Section 2 |
 | P21 | `ota` exit rules | Requires `exitRules: 'spec'`; refuses `exitPlan: 'plan2'` | T28a: the 3:1 minimum has no Plan #2 exception |
 | P22 | Gap entry type | Market at the next open, any score of 8 or more | Price is already in the zone at the open |
+| P23 | Late open | No gap setup when the first RTH bar starts after 08:35 CT; a bar at 08:35 CT exactly counts | Rule 5.6 expects the 08:31 CT fill. Coordinator ruling of 2026-12-08 (#457) |
 
 **The grid: 2 x 2 = 4 parameter sets**, listed in this order (the order decides the last tie-break): c01 P3 6 with
 P18 0.1 (every T28a default); c02 P3 6 with 0.25; c03 P3 3 with 0.1; c04 P3 3 with 0.25. Each config sets
@@ -119,7 +179,16 @@ pass.
 
 **Already seen.** No ES, NQ or GC result of any S/D configuration exists. The BTC results were known when this grid was
 chosen: every BTC training score of the documented strategy was below 0 for both stop buffers. The two values of P18
-were taken from the go/no-go grid, not from a BTC result that favoured one of them.
+were taken from the go/no-go grid, not from a BTC result that favoured one of them. Before the freeze, research-window
+data was read for the data checks named under "Amended before the freeze" above. Set or changed after such a check: the
+calendar table (#435, then #571), `maxMissingMinutes` (#513, by a rule fixed before the counts were read) and the roll
+reference (#555, after #547), all in section 2. P13 and P23 were ruled on 2026-12-08 at 04:17 UTC (#457), from a code
+review on synthetic fixtures, before any bar of the CME data had been read. The ruling chose the 08:35 CT cutoff as
+offered in #457; it records no reason for the margin over rule 5.6's 08:31 CT fill, and the margin was not chosen from
+data. No count of the dates P23 excludes was seen when it was ruled; any later count is kept privately (rulings 292 and
+293). The start contract rule (section 2, #560) came from a synthetic timing run and was then checked on research-window
+data. These checks compared prices, volumes or dates of the data with exchange rules; none computed a zone, setup, trade
+or return.
 
 ## 4. Selection
 
@@ -209,37 +278,185 @@ A halt in any cell's test window fails A4 and C2 for the pool, as go/no-go secti
 | F4 | #424 parts b and c: rolls, held-contract fills, per-contract fees, the trade-date daily bar, the gap and first-hour setups; a run and walk-forward over CME data in USD |
 | F5 | #436 (PR #446): per-contract fees in the broker; the run configs pass the fixed fees of section 5 |
 | F6 | #440, futures scoring: A1 to A8, B1 to B3 and C1 to C4 per cell, per instrument and pooled, as this section defines them, including the doubled-cost re-runs and the random-entry baselines on CME data |
-| F7 | #441, the holdout command of section 7: one invocation, every cell with a holdout set, the approval id of section 7, and a committed record of the one read |
+| F7 | #441, the holdout command of section 7: one invocation, every cell with a holdout set, the approval id of section 7, and a record of the one read committed in the private records store (#572) |
 | F8 | #440: the six configs under `backtests/futures-sd/`, written from sections 1 to 5 with no other choice |
 
-If a prerequisite PR finds a formula here that cannot be built as written, the fix is a reviewed change to this
-document before the freeze, made while no trial of a `fsd-` family exists in the ledger.
+If a prerequisite PR finds a formula here that cannot be built as written, the fix is a reviewed change to this document
+before the freeze, made while no trial of a `fsd-` family exists in the ledger. That condition is about real-data
+trials. Before the freeze, 11 uncommitted scratch ledgers held fsd- trial lines from synthetic-data timing runs only. No
+real-data fsd- trial existed. They were trashed on 2026-12-08 21:22 UTC; a hash manifest is kept privately. (Coordinator
+ruling of 2026-12-08 21:22 UTC, quoted in the [ruling index on #418][ruling-index].) Master's `eval/trials` held 0
+`fsd-` lines at 5da4e69, the master commit this amendment last merged (`git grep -c fsd- origin/master -- eval/trials`
+printed no file). Since #572 an `fsd-` trial cannot be written to this repository's ledger at all (`PRIVATE_LEDGER`); it
+goes to the records store (section 7).
+
+**Amendments before the freeze.** The amendment PR made these changes, each from a ruling recorded in the Decision-Log
+on 2026-12-08 or 2026-12-09: a coordinator ruling (made under the owner's delegation of #418, ruling 269 where it says
+so) or the owner's own numbered ruling. The Decision-Log is private; every ruling below that carries a time, and ruling
+297 (3), is quoted without data-derived values in the [ruling index on #418][ruling-index], with links to the rulings
+already posted on their issues:
+
+| Change | Where | Ruling | Issue, PR |
+|---|---|---|---|
+| P7 worded as the spec: the stack's current outer zone | Section 3 | 2026-12-08 12:25 UTC, ruling 269 (wording only: PR #455, merged 04:26 UTC, matched the spec text to the code's rule; no rule changed) | #445, PR #455 |
+| P13: STRONGUP and STRONGDOWN count; new P23: late open | Sections 2, 3 | 2026-12-08 04:17 UTC, ruling 269 | #457, PR #460 |
+| A gap needs a whole prior RTH and the prior-close bar; `maxMissingMinutes` 0 per root | Section 2 | 2026-12-08 | #513, PR #516 |
+| Session closes from CME documents or the rule; private calendar overlay | Section 2 | 2026-12-08, rulings 269 and 293 | #571, PR #578 |
+| Days of mourning from CME notices read in full | Section 2 | 2026-12-08 | #497, #571 |
+| GC first notice day is the rule's date, secondary-sourced | Sections 2, 9 | 2026-12-08 | #499, PR #506 |
+| Start contract skips an expiring leader | Section 2 | 2026-12-08 20:05 UTC | #560, PR #565 |
+| Roll reference: settlement spread at an assumed publication time, causality refusal, counted fallback | Sections 2, 7, 9 | 2026-12-08 18:12 and 19:17 UTC, ruling 269 | #555, PR #556 (reason: PR #552) |
+| Records derived from the data are private; only their salted hashes and the verdict word are public | Sections 6, 7, 8 | Rulings 292 and 293, 2026-12-08 20:47 UTC | #572, PR #576 |
+| The run plan: serial, wrapper, quiet window, disk check, records store | Section 6 | 2026-12-08 20:57 UTC, ruling 269 | #528, PR #567 |
+| Doubled-cost re-runs get the 24 h walk-forward cap; the score and every other command keep 4 h | Section 6 | 2026-12-09 00:17 UTC | #528 |
+| The holdout command keeps its 4 h cap, from the synthetic score and holdout timing | Section 6 | 2026-12-09 00:17 UTC | #570, PR #585 |
+| The records store is backed up after every store commit | Section 6 | Ruling 297 (3), 2026-12-09 00:16 UTC | #580, PR #581 |
+| The freeze block also lists the merge commits of the code controls | Section 10 | 2026-12-09 00:17 UTC | #418 |
+| The holdout re-run rule replaces "never a second attempt" | Section 7 | 2026-12-08, ruling 269 | #441, #524, #541 |
+| The threat model | Section 7 | 2026-12-08 17:04 UTC | #541, #551 |
+| Code controls on the one read | Section 6 | 2026-12-08 | Table below |
+| The final dataset's manifest sha256 | Section 1 | 2026-12-08 | #484, #498 |
+
+[ruling-index]: https://github.com/gitchrisqueen/trading-app/issues/418#issuecomment-7547649018
+
+Fills (trade-through, section 1), the 15:00 CT RTH close with its CME source (section 2) and the fees (section 5) were
+already in PR #448 and did not change; the six configs and `PREREGISTERED_COSTS` in `src/backtest/futuresrun.js`
+carry ES and NQ 2.30 and GC 2.55 per side and 2 ticks, as section 5 fixes.
+
+**Code controls in the frozen commit.** Each merged before the freeze, so each is in the frozen commit and runs at the
+run commit:
+
+| Control | Issue, PR |
+|---|---|
+| A stop through the market on its entry bar fills at the market, not at the stop (the same-bar stop) | #197, PR #548 |
+| Every futures order price is rounded to the root's tick, the trader's conservative way, before the broker (`FuturesConnector._onTick`); a run fails `OFF_GRID` if any order price is refused as off the grid. Proof on synthetic data only: unit tests pin the limit entry, stop, target, confirmation and gap entry on ES, NQ and GC, and one-fold synthetic slices of all six cell types reported 0 `OFF_GRID` ([futures-run.md](../futures-run.md), "Tick grid") | #521, PR #523; #528, PR #567 |
+| The holdout read refuses unless the committed score record passed pooled and A8, for the frozen commit, dataset manifest and six config sha256s | #525, PR #527 |
+| The holdout gate scores the record again from its inputs and refuses on any difference | #529, PR #534 |
+| The score records its Node version; the gate refuses another (`SCORE_NODE_MISMATCH`) | #537, PR #538 |
+| The re-run cause line pins the first attempt's record (`RECORD_CHANGED`) | #524, PR #540 |
+| The access log records the start of emission; a started attempt is final (`READ_SPENT`) | #541, PR #550 |
+| The records store, its salted hashes and the store checks | #572, PR #576 |
+| The calendar overlay is checked against its salted digest before any bar is read | #571, PR #578 |
 
 **Runs, ids and caps.** Families and writers `fsd-<root>-<preset>` (for example `fsd-es-daily`), run ids
-`fsd-<root>-<preset>-a1`, logs under `fsd-logs/`; scoring `fsd-score-a1`; the holdout `fsd-holdout-a1`. Caps: 24 h for
-each walk-forward, 4 h for every other command, under `timeout --signal=TERM`. Reaching a cap, a halt, a re-run and a
-hang follow go/no-go section 4 ("Time caps", "Re-runs") and section 9 ("Running and watching the long command"), with
-the coordinator's comment on #418 in place of #71: one `-a2` re-run, only for a cause outside the strategy and the code.
+`fsd-<root>-<preset>-a1`, logs under `<records-dir>/fsd-logs/`; scoring `fsd-score-a1`; the holdout `fsd-holdout-a1`.
+Caps, under `timeout --signal=TERM`: 24 h for each walk-forward and for each doubled-cost re-run (coordinator ruling of
+2026-12-09 00:17 UTC); 4 h for the score, the holdout command and every other command. The holdout command keeps the 4 h
+cap, unchanged. The reason is a projection from synthetic data with relaxed thresholds, measured once on one shared
+host, an upper bound of work and not a measurement on real data (#570, PR #585; [futures-run.md](../futures-run.md),
+"Timing the score and the holdout on a synthetic set"): the score takes about 59 minutes at 22 folds, and the holdout
+about 67 minutes, the gate's recompute included. Score and holdout together take about 2.1 h, or about 2.4 h with `npm
+run backtest:baselines`. All are under the 3 h target that #570 timed against (had score and holdout projected over it,
+only the holdout command's cap would have been raised), so no cap is raised. Reaching a cap, a halt, a re-run and a hang
+follow go/no-go section 4 ("Time caps", "Re-runs") and section 9 ("Running and watching the long command"), with the
+coordinator's comment on #418 in place of #71: one `-a2` re-run, only for a cause outside the strategy and the code. The
+holdout read has its own re-run rule (section 7 item 2).
+
+
+**Running the cells** (coordinator rulings of 2026-12-08 20:57 UTC, under ruling 269, and on #529; the commands are in
+[futures-run.md](../futures-run.md), "Running the six configs", and [futures-holdout.md](../futures-holdout.md)):
+
+- **Serial.** One walk-forward at a time, never two at once, and no concurrency test. Each cell's doubled-cost re-run
+  also runs alone. Read each command's exit code before starting the next.
+- **The wrapper.** Every walk-forward and doubled-cost run starts as
+
+  ```
+  systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM <cap> <command>
+  ```
+
+  with the cap above (24 h for a walk-forward and for its doubled-cost re-run). The caps are unchanged, and the grid
+  is never trimmed to fit one.
+- **A quiet window.** No cell runs from 07:50 to 08:15 UTC, when the host's scheduled forward-test jobs run. A cell
+  that cannot finish by 07:50 UTC waits until 08:15 UTC to start. The longest single run is about 3.8 h on the
+  synthetic timing below; schedule each start from that.
+- **Free disk space** is checked before each cell, and before the score and the holdout read.
+- **The records store.** `FUTURES_RECORDS_DIR=<records-dir>` is set for every walk-forward and every doubled-cost run:
+  a walk-forward's `--records-dir` names where its records go but does not reach the calendar overlay check (section
+  2), which reads the variable. The walk-forward folders, logs and `fsd-` trial lines are written only in the store.
+  The holdout command checks the overlay against the store before the read.
+- **After scoring**, a tarball of `walkforward/` and `fsd-logs/` and a sha256 list of every file in them go into the
+  store, and a second copy of the tarball goes outside the run checkout into a folder of mode 0700 (never a git remote
+  of the store). Their salted hashes are published with the others (section 7).
+- **The backup** (ruling 297 (3), 2026-12-09 00:16 UTC; #580, PR #581). After every store commit, run
+  `npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`. It checks the store, writes a
+  `git bundle` of it with its sha256 and reads the bundle back; a store over about 200 MB gets a reduced bundle of the
+  small records and their salted digests. `<backup-dir>` is a private folder of mode 0700 outside this repository and
+  outside the store, never a git remote of the store and never put in this repository. Commands and refusals:
+  [futures-holdout.md](../futures-holdout.md), "Where the T28 records live".
+- **The score and the holdout read run on the same host and the same Node** (`SCORE_NODE_MISMATCH` otherwise; #537).
+- **Access-log counts** for `npm run eval:futures-log -- --expect-lines`: `n + 2` after a first attempt (its read line
+  and its emission-begin line), `n + 3` after the re-run (cause, read and emission-begin lines), `n + 1` after a
+  failure before emission began (the read line only). A kill between the emission-begin line and the emission marker
+  leaves the attempt spent, by design: the begin line makes it final (`READ_SPENT`).
+- **What the run is expected to cost, a projection from synthetic data, not a measurement on real data** (#570, PR #585;
+  [futures-run.md](../futures-run.md), "Timing the score and the holdout on a synthetic set"). Every figure is from a
+  seeded synthetic set with relaxed selection thresholds, so the folds trade, measured once on one shared host: an upper
+  bound of work, not a prediction for real data. Measured on ES: the hourly walk-forward 3:50:09 and its doubled-cost
+  re-run 0:07:50; the daily walk-forward 2:27:35 and its doubled-cost re-run 0:06:04. Projected, each with its
+  doubled-cost re-run, as the ES time of the same timeframe scaled by the ratio of the cell's 3-fold walk-forward to
+  ES's: NQ hourly about 3.7 h, GC hourly about 3.8 h, NQ daily about 2.7 h and GC daily about 2.7 h. The six
+  walk-forwards and doubled-cost re-runs come to about 19.4 h serial, each run far under its 24 h cap. Real data will
+  differ.
 
 ## 7. The holdout protocol
 
-1. **Order.** The OOS stage finishes, and the results PR commits every OOS figure and each cell's holdout parameter
-   set, and merges. **The holdout is read only if the pooled OOS result passes.** Otherwise it stays unread and the
-   fail sentence of section 8 is printed: no holdout figure could change a fail (section 8), so reading it would spend
-   the year for nothing.
-2. **One read, approval id `t28-futures-sd-holdout-2026-12-08`.** This document names that id; the freeze block repeats
-   it. One invocation of the holdout command (`fsd-holdout-a1`, never a second attempt) runs every cell that has a
-   holdout set, once, at the run commit of section 10, over 2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC, with
-   warm-up bars from before the boundary. Only trades entered at or after the boundary count. The read guard of #423
-   checks the id but keeps no log, so the one-read rule rests on this procedure and the record of F7, committed with
-   the report.
+**Where the records live** (rulings 292 and 293, 2026-12-08; #572, PR #576). Databento's written answer of 2026-12-08
+allows no external display of raw or derived data without a separate CME licence (#568), so every record derived from
+the futures data lives outside this public repository, in a private records store: a local git repository with no
+remote, mode 0700, outside this repository's working tree. It holds the access log, the holdout records and run folders,
+the `fsd-` trial ledger lines, the walk-forwards and their doubled-cost runs, the logs, the score record, the calendar
+overlay, the holdout sets file and the results report. This repository commits only `eval/futures-records.sha256`: the
+store's HEAD commit and a salted sha256 of each record (the salt is a store file the public file never lists). Every
+command finds the store through `--records-dir` or `FUTURES_RECORDS_DIR` and refuses without it; the holdout command and
+the store check refuse a store that is not clean or does not match the published hashes. Design and refusal codes:
+[futures-holdout.md](../futures-holdout.md), "Where the T28 records live". In public, only the verdict word (passed or
+failed) appears, with no number (section 8).
+
+1. **Order.** The six walk-forwards and their doubled-cost runs finish and the score runs, all into the store; the
+   store is committed with the holdout sets file, and a PR publishes `eval/futures-records.sha256` and merges.
+   **The holdout is read only if the pooled OOS result passes.** The holdout command enforces this from the committed
+   score record (#525, #529). Otherwise the holdout stays unread and the fail sentence of section 8 is printed: no
+   holdout figure could change a fail (section 8), so reading it would spend the year for nothing.
+2. **One read, approval id `t28-futures-sd-holdout-2026-12-08`, and at most one re-run** (the coordinator's ruling of
+   2026-12-08 on #441, under ruling 269; enforced by #441, #524 and #541). This document names that id; the freeze block
+   repeats it. One invocation of the holdout command (`fsd-holdout-a1`) runs every cell that has a holdout set, once,
+   at the run commit of section 10, over 2025-12-01 00:00 UTC to 2026-12-07 00:00 UTC, with warm-up bars from before
+   the boundary. Only trades entered at or after the boundary count. The guard writes one line for the read to the
+   hash-chained access log in the store (#443), and the command keeps a record of the attempt there. The re-run rule:
+   - at most one re-run, with id `fsd-holdout-a2`, and a third read is always refused;
+   - only when the first attempt exited before emission began: before its result file was written and before any
+     trade, R or metric was printed or saved anywhere;
+   - with the same frozen commit, code, dataset manifest sha256, config hashes, holdout sets file and score record;
+   - its cause is logged first, as a line of its own in the access log that pins the first attempt's record by sha256
+     (#524), and in the Decision-Log, before the re-run. The operator who ran the read records the cause. No one's
+     approval opens a re-run: the command checks these conditions from the access log and the records, never from a
+     flag. Before the re-run starts, the store commit holding the cause line is backed up and its salted hashes are
+     published in a merged PR, so the public record shows the cause came first
+     ([futures-holdout.md](../futures-holdout.md), "Running it");
+   - any attempt that emitted a result is final, pass or fail. The access log records the start of emission (#541), so
+     an attempt that began emitting is final whatever its files later say.
+
+   A8 is unchanged.
 3. **Holdout result, pooled** (go/no-go section 5 item 3, in USD): **consistent** when H1 mean R above 0, H2 the
    combined account's Sharpe ratio above 0, H3 its maximum drawdown at most 20%, H4 mean R above the random-entry
    median (primary model) and H5 no halt all hold; **too few trades to tell** with fewer than 30 pooled trades (checked
    first); **inconsistent** otherwise; **not run** when no cell has a holdout set or the run did not finish.
    Per-instrument figures are printed and decide nothing.
-4. **No change afterwards** to any parameter, criterion or sentence, and **no second read**, under any id. A failed
-   read is reported as it is, and the holdout is spent.
+4. **No change afterwards** to any parameter, criterion or sentence, and **no read beyond item 2's**, under any id. A
+   failed read is reported as it is, and the holdout is spent.
+5. **After the read: the roll reference on holdout rolls, as evidence only** (coordinator ruling of 2026-12-08
+   19:17 UTC; #555). The assumption of section 2, that each roll's settlement was public at the fixed time with the
+   final settlement's price, cannot be checked on holdout rolls before they are read. After the read, the raw holdout
+   `statistics` records of each holdout roll's two legs are compared (the time and price of the earliest record
+   against the final one), and the result goes into the private results report as an addendum. Whatever it shows,
+   the attempt is not re-run and the verdict does not change.
+
+**Threat model** (coordinator ruling of 2026-12-08 17:04 UTC). The host operator is trusted. The controls (the
+hash-chained access log, the records and their published hashes, the gate's recompute, the Node pin, the
+emission-begin line) catch accidents, stale state and silent edits. They do not try to stop a deliberate forger with
+write access to the host; the store's published salted hashes and their review do that. A reviewer finding that only
+matters against such a forger is filed for after the freeze (#551) and is not a prerequisite unless the coordinator
+rules so.
 
 ## 8. The verdict
 
@@ -262,6 +479,10 @@ The report prints exactly one of these two sentences, with `<...>` filled from t
 `<failed checks>`"; "the holdout run did not finish: `<error>`". Below the sentence the report prints the per-instrument
 and per-cell figures as information; they cannot change it.
 
+**Public and private copies** (rulings 292 and 293). The full report, with every figure, goes into the private records
+store (section 7). The public results PR holds the same sentence with every number in it replaced by "kept privately",
+and `eval/futures-records.sha256`.
+
 ## 9. What the result will and will not mean
 
 - **Three markets, one venue, two presets, one grid of 4.** A fail is a result for these rules on ES, NQ and GC; a
@@ -276,6 +497,16 @@ and per-cell figures as information; they cannot change it.
 - **Two drawdowns.** A4 is the drawdown of the pooled trades at 1% risk each, taken one after another; C2 and H3 are
   the drawdown of the combined account, in which each trade risks 1% of one cell's equity, about a sixth of the
   total. They are different numbers, and A4 is the harsher.
+- **Assumed dates and times.** GC's first notice day is the rule's date, secondary-sourced; a CME date read later that
+  differs is reported as a limitation and changes nothing. The roll reference assumes each settlement was public at a
+  fixed time (section 2), checked on research-window rolls only; holdout rolls are checked after the read (section 7
+  item 5). A session close no CME document states is the private overlay's, taken from the data.
+- **A settlement-based join.** The roll difference is taken at settlement time, not on the last minute before the
+  roll, so whatever the two contracts' basis moved in between shows as a small step in the adjusted series at the
+  join ([cme-continuous.md](../cme-continuous.md), "The roll reference").
+- **Private figures.** Every figure derived from the data stays in the private records store. A reader of this
+  repository sees the rules, the code, the salted hashes and the verdict word, not the figures; checking them needs
+  the store, salt included.
 
 ## 10. Freeze
 
@@ -286,6 +517,9 @@ The freeze PR adds one block at the end of this section, between the two marker 
 - the frozen commit line in the guard's format: the master commit the freeze PR branches from;
 - the freeze date (UTC);
 - the merge commits of F1 to F8;
+- the merge commits of the code controls in section 6's table, one line each with its PR: #548 (the same-bar stop),
+  #523 (the tick grid), #527 (the gate), #534 (the recompute), #538 (the Node pin), #540 (the re-run cause line),
+  #550 (the emission-begin line), #576 (the records store) and #578 (the calendar overlay);
 - the sha256 of the dataset's top-level `manifest.json`, and its fetch window (2018-12-01 to 2026-12-07 00:00 UTC);
 - the sha256 of each config under `backtests/futures-sd/`;
 - the host (CPU model, vCPUs, memory, Node version).

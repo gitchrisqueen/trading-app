@@ -269,11 +269,12 @@ score record, before the guard call, so a refusal leaves no access-log line and 
    It reads no holdout bar and runs before the guard call, so a refusal here, too, leaves no access-log line, no
    record and no lock.
 
-The Node version is checked before all of them (issue #537). The score records the version it ran on
-(`provenance.node_version`, `process.version`); the gate refuses with `SCORE_NODE_MISMATCH`, naming both versions,
-when this run's `process.version` differs, so a version change is reported as one and not as a float difference in
-the recompute. A record with no recorded version is refused as `SCORE_INVALID`. Run the score and the holdout read on
-the same host with the same Node. A refusal here leaves no access-log line, no record and no lock.
+The Node version is checked after item 1 and the record's shape check, before items 2 to 9 (issue #537). The score
+records the version it ran on (`provenance.node_version`, `process.version`); the gate refuses with
+`SCORE_NODE_MISMATCH`, naming both versions, when this run's `process.version` differs, so a version change is reported
+as one and not as a float difference in the recompute. A record with no recorded version is refused as `SCORE_INVALID`.
+Run the score and the holdout read on the same host with the same Node. A refusal here leaves no access-log line, no
+record and no lock.
 
 The recompute takes about as long, and as much memory, as the score command did, and it runs inside the
 command's time cap (see "Running it"). The walk-forward folders, doubled-cost outputs and logs the score read are
@@ -301,6 +302,11 @@ npm run eval:futures-log -- --against origin/master        # post `lines` (n) an
 timeout --signal=TERM 4h env NODE_OPTIONS=--max-old-space-size=12000 npm run eval:futures-holdout -- --sets <records-dir>/<sets file> --score <records-dir>/fsd-scores/fsd-score-a1/futures-score.json
 npm run eval:futures-log -- --expect-lines <n + 2>          # the read line and the emission-begin line; post the new `lines` and `log head` on #441
 ```
+
+If the read line was written and the command then stopped before emission began (no marker, no emission-begin line;
+an exit 2 or a kill), the log gained only the read line: expect
+`n + 1`, not `n + 2`. A kill between the emission-begin line and the marker leaves the attempt spent, by design: the
+begin line makes it final (`READ_SPENT` names it), so no re-run is open.
 
 Then commit the store, back it up (`npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`)
 and publish the hashes (`npm run eval:futures-records -- --write`, a PR with that file only).
@@ -367,10 +373,8 @@ the one re-run, `fsd-holdout-a2`. No trial is written to the ledger: the read is
 ## The re-run rule (the coordinator's ruling of 2026-12-08, under ruling 269)
 
 Source: the coordinator's comment on #441 (https://github.com/gitchrisqueen/trading-app/issues/441), 2026-12-08,
-made under ruling 269. Section 7 items 2 and 4 of the pre-registration still read "never a second attempt" and "no
-second read, under any id". The same comment says the freeze PR writes the ruling into the pre-registration's text;
-until it does, the ruling on #441 governs a re-run, and this command enforces it. Whether the freeze PR may change
-those lines, when section 10 says it changes nothing but the block, is for the coordinator and the freeze PR to settle.
+made under ruling 269. The amendment PR before the freeze wrote the ruling into section 7 item 2 of the
+pre-registration, replacing "never a second attempt"; this command enforces it.
 
 The command enforces the rule from the access log and the records, never from a flag:
 
@@ -470,9 +474,9 @@ read under the approval id reached the log between the checks and the guard call
   outputs and logs, which git ignores) are the ones the walk-forwards wrote: their ids and sha256s must match the
   record's `inputs`, and the trials they name must be in the ledger at HEAD, but a person who rewrites both the folders
   and the ledger consistently is outside what the command can see (see the last item).
-- The pre-registration is not compared with the frozen commit's copy: the freeze block, and the ruling text if the
-  freeze PR adds it (see the re-run rule above), differ from it by design. The code check (`CODE_CHANGED`) and the
-  recorded sha256 stand in, and the results PR shows `git diff <frozen commit> <run commit>`.
+- The pre-registration is not compared with the frozen commit's copy: the freeze block differs from it by design. The
+  code check (`CODE_CHANGED`) and the recorded sha256 stand in, and the results PR shows
+  `git diff <frozen commit> <run commit>`.
 - The cell replays are not interruptible inside a long synchronous stretch; use `timeout -k 5m --signal=TERM 4h` if a
   hard stop is wanted after the cap (a SIGKILL leaves the record at `reading`, as above).
 
