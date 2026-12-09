@@ -69,8 +69,11 @@ const T28_LABELS = Object.freeze([
     ['CME calendar', 'Source every market closing time'],
     ['#580', 'Back up the private records after every change'],
     ['Amendment PR to docs/go-no-go/preregistration-futures.md', 'Write every rule change into the test plan'],
+    ['Guard tests must not depend on the committed pre-registration having no freeze block',
+        'Keep the guard tests independent of the freeze'],
     ['#420 freeze PR', 'Lock the test plan'],
     ['#529', 'Make the final check recompute the scores'],
+    ['Run stopped at the first cell on an engine error', 'Fix the engine error that stopped the run'],
     ['#425 T28g', 'Run the test and report'],
 ]);
 
