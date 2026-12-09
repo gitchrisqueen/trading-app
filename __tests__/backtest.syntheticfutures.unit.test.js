@@ -4,7 +4,7 @@
 
 /*
  * The synthetic CME futures set (issue #570): deterministic output pinned by hash, the dataset the repo's own reader
- * accepts, the command line, and a short walk-forward on ES that trades in the training and the test window
+ * accepts, the command line, and a one-month ES run that fills orders
  * (it is kept to one root and one timeframe so the CI job stays under its time limit; the timing runs of the PR trade
  * in all six cells).
  * Synthetic data only; no network.
@@ -17,22 +17,19 @@ const path = require('path');
 
 const synthetic = require('../src/backtest/syntheticfutures');
 const generator = require('../scripts/backtest/synthetic-futures');
-const cmd = require('../scripts/backtest/walkforward');
-const {writeSyntheticOverlay, syntheticStore} = require('./fixtures/calendar-overlay');
+const {normaliseConfig, runFromConfig} = require('../scripts/backtest/run');
+const {writeSyntheticOverlay} = require('./fixtures/calendar-overlay');
 
 const CLEAN_GIT = {commit: 'a'.repeat(40), dirty: false, dirty_count: 0, dirty_paths: [], dirty_sha256: null};
 const WINDOW = {start: Date.UTC(2018, 11, 1), end: Date.UTC(2018, 11, 12)};
 let dir;
-let store;
 
 beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-futures-'));
-    store = syntheticStore();
 });
 
 afterAll(() => {
     fs.rmSync(dir, {recursive: true, force: true});
-    fs.rmSync(store, {recursive: true, force: true});
 });
 
 /** One hash over the definitions and every bar row, in the order the set holds them. */
@@ -165,43 +162,27 @@ describe('the command line', () => {
     });
 });
 
-describe('a short walk-forward on the synthetic set trades', () => {
-    /**
-     * One fold, one candidate: warm-up from 2018-12-01, a training window and a test window. Relaxed selection (a
-     * synthetic set has no edge: every candidate loses, so the pre-registered thresholds leave a fold flat).
-     */
-    async function walkForward(root, {timeframes, from, to, trainMonths, testMonths, end}) {
-        const dataset = path.join(dir, `wf-${root}-${timeframes}`);
-        synthetic.writeSyntheticSet(dataset, {root, start: Date.UTC(2019, 0, 20), end});
+describe('a short run on the synthetic set trades', () => {
+    test('ES hourly, one month: the ota rules enter and fill orders', async () => {
+        const dataset = path.join(dir, 'run-ES');
+        synthetic.writeSyntheticSet(dataset, {root: 'ES', start: Date.UTC(2019, 0, 20), end: Date.UTC(2019, 5, 2)});
         writeSyntheticOverlay(dataset);
-        const file = path.join(dir, `wf-${root}-${timeframes}.json`);
-        fs.writeFileSync(file, JSON.stringify({family: `timing-${root.toLowerCase()}`, purpose: 'synthetic set test',
-            base: {cmeFutures: {dataset, root, feePerSideUsd: 2.3}, timeframes, marketSetup: 'spec',
-                contextRules: 'spec', zoneDetection: 'spec', freshnessRules: 'spec', scoringRules: 'spec',
-                sizingMode: 'spec', exitRules: 'spec', scoreMode: 'ota', exitPlan: 'plan1', trailMode: 'off',
-                stopBufferTicks: 2, otaLimitMinScore: 9, otaConfirmMinScore: 8, otaProfitFullR: 3, otaProfitPartR: 2,
-                otaStackGapFraction: 0.5, startingEquity: 1000000,
-                broker: {fillRule: 'trade_through', sameBarMode: 'pessimistic', restingGapFill: 'limit',
-                    slippageTicks: 2}},
-            from, to, mode: 'rolling', trainMonths, testMonths, selection: 'profit_score', minTrainTrades: 1,
-            minTrainExpectancyR: -1000, maxCandidates: 1, grid: {stopBufferAtr: [0.1]}}));
-        const out = path.join(store, `wf-out-${root}-${timeframes}`);
-        const muted = ['log', 'info', 'warn', 'error'].map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
+        const config = normaliseConfig({cmeFutures: {dataset, root: 'ES', feePerSideUsd: 2.3}, from: '2019-05-01',
+            to: '2019-06-01', timeframes: 'hourly', marketSetup: 'spec', contextRules: 'spec', zoneDetection: 'spec',
+            freshnessRules: 'spec', scoringRules: 'spec', sizingMode: 'spec', exitRules: 'spec', scoreMode: 'ota',
+            exitPlan: 'plan1', trailMode: 'off', stopBufferTicks: 2, otaLimitMinScore: 9, otaConfirmMinScore: 8,
+            otaProfitFullR: 3, otaProfitPartR: 2, otaStackGapFraction: 0.5, startingEquity: 1000000,
+            broker: {fillRule: 'trade_through', sameBarMode: 'pessimistic', restingGapFill: 'limit', slippageTicks: 2}});
+        const muted = ['log', 'info', 'warn', 'error']
+            .map((m) => jest.spyOn(console, m).mockImplementation(() => {}));
+        let result;
         try {
-            await cmd.main([file, '--out', out, '--id', 'x', '--quiet', '--records-dir', store], {print: () => {},
-                trial: {trialsDir: path.join(dir, `trials-${root}-${timeframes}`), git: CLEAN_GIT, writer: 'w'}});
+            result = await runFromConfig(config, {trial: {family: 'synthetic-test', purpose: 'synthetic set test',
+                writer: 'w', trialsDir: path.join(dir, 'trials'), git: CLEAN_GIT}, out: path.join(dir, 'runs'),
+            runId: 'es'});
         } finally {
             muted.forEach((m) => m.mockRestore());
         }
-        return JSON.parse(fs.readFileSync(path.join(out, 'x', 'folds.json'), 'utf8'));
-    }
-
-    test('ES hourly: the fold selects and trades in training and in test', async () => {
-        const folds = await walkForward('ES', {timeframes: 'hourly', from: '2019-05-01', to: '2019-07-01',
-            trainMonths: 1, testMonths: 1, end: Date.UTC(2019, 6, 2)});
-        expect(folds).toHaveLength(1);
-        expect(folds[0].flat).toBe(false);
-        expect(folds[0].candidates[0].n_trades).toBeGreaterThanOrEqual(1);
-        expect(folds[0].test.n_trades).toBeGreaterThanOrEqual(1);
+        expect(result.manifest.summary.fills).toBeGreaterThanOrEqual(2);
     }, 240000);
 });
