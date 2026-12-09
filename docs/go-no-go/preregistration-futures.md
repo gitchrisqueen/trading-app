@@ -182,9 +182,13 @@ chosen: every BTC training score of the documented strategy was below 0 for both
 were taken from the go/no-go grid, not from a BTC result that favoured one of them. Before the freeze, research-window
 data was read for the data checks named under "Amended before the freeze" above. Set or changed after such a check: the
 calendar table (#435, then #571), `maxMissingMinutes` (#513, by a rule fixed before the counts were read) and the roll
-reference (#555, after #547), all in section 2. The start contract rule (section 2, #560) came from a synthetic timing
-run and was then checked on research-window data. These checks compared prices, volumes or dates of the data with
-exchange rules; none computed a zone, setup, trade or return.
+reference (#555, after #547), all in section 2. P13 and P23 were ruled on 2026-12-08 at 04:17 UTC (#457), from a code
+review on synthetic fixtures, before any bar of the CME data had been read. The ruling chose the 08:35 CT cutoff as
+offered in #457; it records no reason for the margin over rule 5.6's 08:31 CT fill, and the margin was not chosen from
+data. No count of the dates P23 excludes was seen when it was ruled; any later count is kept privately (rulings 292 and
+293). The start contract rule (section 2, #560) came from a synthetic timing run and was then checked on research-window
+data. These checks compared prices, volumes or dates of the data with exchange rules; none computed a zone, setup, trade
+or return.
 
 ## 4. Selection
 
@@ -277,22 +281,25 @@ A halt in any cell's test window fails A4 and C2 for the pool, as go/no-go secti
 | F7 | #441, the holdout command of section 7: one invocation, every cell with a holdout set, the approval id of section 7, and a record of the one read committed in the private records store (#572) |
 | F8 | #440: the six configs under `backtests/futures-sd/`, written from sections 1 to 5 with no other choice |
 
-If a prerequisite PR finds a formula here that cannot be built as written, the fix is a reviewed change to this
-document before the freeze, made while no trial of a `fsd-` family exists in the ledger. That condition is about
-real-data trials. Before the freeze, 11 uncommitted scratch ledgers held fsd- trial lines from synthetic-data timing
-runs only. No real-data fsd- trial existed. They were trashed on 2026-12-08 21:22 UTC; a hash manifest is kept
-privately. Master's `eval/trials` held 0 `fsd-` lines at the amendment commit (`git grep -c fsd- origin/master --
-eval/trials` printed no file). Since #572 an `fsd-` trial cannot be written to this repository's ledger at all
-(`PRIVATE_LEDGER`); it goes to the records store (section 7).
+If a prerequisite PR finds a formula here that cannot be built as written, the fix is a reviewed change to this document
+before the freeze, made while no trial of a `fsd-` family exists in the ledger. That condition is about real-data
+trials. Before the freeze, 11 uncommitted scratch ledgers held fsd- trial lines from synthetic-data timing runs only. No
+real-data fsd- trial existed. They were trashed on 2026-12-08 21:22 UTC; a hash manifest is kept privately. (Coordinator
+ruling of 2026-12-08 21:22 UTC, quoted in the [ruling index on #418][ruling-index].) Master's `eval/trials` held 0
+`fsd-` lines at 5da4e69, the master commit this amendment last merged (`git grep -c fsd- origin/master -- eval/trials`
+printed no file). Since #572 an `fsd-` trial cannot be written to this repository's ledger at all (`PRIVATE_LEDGER`); it
+goes to the records store (section 7).
 
-**Amendments before the freeze.** The amendment PR made these changes, each from a ruling recorded in the
-Decision-Log on 2026-12-08 or 2026-12-09: a coordinator ruling (made under the owner's delegation of #418, ruling 269
-where it says so) or the owner's own numbered ruling:
+**Amendments before the freeze.** The amendment PR made these changes, each from a ruling recorded in the Decision-Log
+on 2026-12-08 or 2026-12-09: a coordinator ruling (made under the owner's delegation of #418, ruling 269 where it says
+so) or the owner's own numbered ruling. The Decision-Log is private; every ruling below that carries a time, and ruling
+297 (3), is quoted without data-derived values in the [ruling index on #418][ruling-index], with links to the rulings
+already posted on their issues:
 
 | Change | Where | Ruling | Issue, PR |
 |---|---|---|---|
-| P7 worded as the spec: the stack's current outer zone | Section 3 | Spec text | #445, PR #455 |
-| P13: STRONGUP and STRONGDOWN count; new P23: late open | Sections 2, 3 | 2026-12-08 | #457, PR #460 |
+| P7 worded as the spec: the stack's current outer zone | Section 3 | 2026-12-08 (wording only: PR #455, merged 04:26 UTC, matched the spec text to the code's rule; no rule changed) | #445, PR #455 |
+| P13: STRONGUP and STRONGDOWN count; new P23: late open | Sections 2, 3 | 2026-12-08 04:17 UTC, ruling 269 | #457, PR #460 |
 | A gap needs a whole prior RTH and the prior-close bar; `maxMissingMinutes` 0 per root | Section 2 | 2026-12-08 | #513, PR #516 |
 | Session closes from CME documents or the rule; private calendar overlay | Section 2 | 2026-12-08, rulings 269 and 293 | #571, PR #578 |
 | Days of mourning from CME notices read in full | Section 2 | 2026-12-08 | #497, #571 |
@@ -303,12 +310,14 @@ where it says so) or the owner's own numbered ruling:
 | The run plan: serial, wrapper, quiet window, disk check, records store | Section 6 | 2026-12-08 20:57 UTC, ruling 269 | #528, PR #567 |
 | Doubled-cost re-runs get the 24 h walk-forward cap; the score and every other command keep 4 h | Section 6 | 2026-12-09 00:17 UTC | #528 |
 | The holdout command keeps its 4 h cap, from the synthetic score and holdout timing | Section 6 | 2026-12-09 00:17 UTC | #570, PR #585 |
-| The records store is backed up after every store commit | Section 6 | Ruling 297 (3) | #580, PR #581 |
+| The records store is backed up after every store commit | Section 6 | Ruling 297 (3), 2026-12-09 00:16 UTC | #580, PR #581 |
 | The freeze block also lists the merge commits of the code controls | Section 10 | 2026-12-09 00:17 UTC | #418 |
 | The holdout re-run rule replaces "never a second attempt" | Section 7 | 2026-12-08, ruling 269 | #441, #524, #541 |
 | The threat model | Section 7 | 2026-12-08 17:04 UTC | #541, #551 |
 | Code controls on the one read | Section 6 | 2026-12-08 | Table below |
 | The final dataset's manifest sha256 | Section 1 | 2026-12-08 | #484, #498 |
+
+[ruling-index]: https://github.com/gitchrisqueen/trading-app/issues/418#issuecomment-7547649018
 
 Fills (trade-through, section 1), the 15:00 CT RTH close with its CME source (section 2) and the fees (section 5) were
 already in PR #448 and did not change; the six configs and `PREREGISTERED_COSTS` in `src/backtest/futuresrun.js`
@@ -368,7 +377,7 @@ holdout read has its own re-run rule (section 7 item 2).
 - **After scoring**, a tarball of `walkforward/` and `fsd-logs/` and a sha256 list of every file in them go into the
   store, and a second copy of the tarball goes outside the run checkout into a folder of mode 0700 (never a git remote
   of the store). Their salted hashes are published with the others (section 7).
-- **The backup** (ruling 297 (3); #580, PR #581). After every store commit, run
+- **The backup** (ruling 297 (3), 2026-12-09 00:16 UTC; #580, PR #581). After every store commit, run
   `npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir>`. It checks the store, writes a
   `git bundle` of it with its sha256 and reads the bundle back; a store over about 200 MB gets a reduced bundle of the
   small records and their salted digests. `<backup-dir>` is a private folder of mode 0700 outside this repository and
@@ -419,7 +428,11 @@ failed) appears, with no number (section 8).
      trade, R or metric was printed or saved anywhere;
    - with the same frozen commit, code, dataset manifest sha256, config hashes, holdout sets file and score record;
    - its cause is logged first, as a line of its own in the access log that pins the first attempt's record by sha256
-     (#524), and in the Decision-Log, before the re-run;
+     (#524), and in the Decision-Log, before the re-run. The operator who ran the read records the cause. No one's
+     approval opens a re-run: the command checks these conditions from the access log and the records, never from a
+     flag. Before the re-run starts, the store commit holding the cause line is backed up and its salted hashes are
+     published in a merged PR, so the public record shows the cause came first
+     ([futures-holdout.md](../futures-holdout.md), "Running it");
    - any attempt that emitted a result is final, pass or fail. The access log records the start of emission (#541), so
      an attempt that began emitting is final whatever its files later say.
 
