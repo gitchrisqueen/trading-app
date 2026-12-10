@@ -708,8 +708,8 @@ merge commit, and everything above about the two commits applies to it.
 
 <!-- futures-freeze:start -->
 - Futures-read approval id: `t28-futures-sd-holdout-2026-12-08`
-- Futures frozen commit: `b312ecab615892f3570456d6442ddecefefddb02`
-- Freeze date (UTC): 2026-12-09
+- Futures frozen commit: `758091ff85168272bdbcd19770dde791610baf56`
+- Freeze date (UTC): 2026-12-10
 - F1 #421, the `ota` score mode, PR #434: `0d1703bb3c2e71a0f1c4d52e38955418be18ff87`
 - F1 #439, `otaTimeMaxBars` in the run config and parameter hash (done by #445), PR #455:
   `83698090d268abddb16c55431a9c39e1de64d412`
@@ -744,6 +744,8 @@ merge commit, and everything above about the two commits applies to it.
 - Code control, the records store, #572, PR #576: `08408e1b5323d1fcf21a2569d252408fa0da148a`
 - Code control, the calendar overlay, #571, PR #578: `ce65453e1e71af17a49e540fb54714fcb2989797`
 - Code control, the no-session drop, #593, PR #594: `27dafc56c7ff47c5ca21573a3023bebada02147e`
+- Code control, the all-flat doubled-cost record and score, #598, PR #602: `b2c510e8a443bf6ab29ea4a8e75db91942db564f`
+- Code control, the all-flat cell's dataset, #600, PR #604: `f3f20d6c2df3cb396b1becb5a4cb4c3f6141d19e`
 - Dataset manifest.json sha256 `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`
 - Dataset fetch window: 2018-12-01 to 2026-12-07 00:00 UTC (`--to` exclusive)
 - Config `backtests/futures-sd/fsd-es-daily.walkforward.json` sha256 `cf17ea0797776c0f21303f3cdc238b1891e9a9c6ccdf1afbf49ef91a73c6297f`
