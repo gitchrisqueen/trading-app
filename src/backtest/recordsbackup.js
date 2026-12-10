@@ -21,6 +21,13 @@
  * and hashed again against the sha256 file. A backup that already exists for the same head with the same sha256 is a
  * no-op; one with another sha256 is refused and left alone. Reads no market data and writes nothing in the store or
  * in this repository. Backtest records only: nothing places an order or talks to an exchange.
+ *
+ * Retention (issue #611): once the new backup is written and verified, only the newest `keep` store heads' backups
+ * (default 3, KEEP_DEFAULT) stay in the folder, each with its `.sha256` and its `.reduced` form if there is one. Newest
+ * is by the store's own commit order. Every older set is moved to the trash with the `trash` command, one set at a
+ * time, never removed: a missing `trash` command refuses (BACKUP_TRASH_MISSING) and moves nothing. A failed or
+ * unverified backup throws before this step, so it moves nothing. A file that is not a backup name, a link, and a head
+ * the store does not know are never touched.
  */
 'use strict';
 
@@ -38,6 +45,10 @@ const BACKUP_ENV = 'FUTURES_RECORDS_BACKUP_DIR';
 const MAX_BUNDLE_BYTES = 200 * 1024 * 1024;
 /** The digests file inside a reduced bundle. */
 const DIGESTS_FILE = 'records-digests.sha256';
+/** How many store heads' backups stay in the folder (issue #611). */
+const KEEP_DEFAULT = 3;
+/** The names of a backup's files: `<head>.bundle`, `<head>.reduced.bundle` and their `.sha256`. */
+const BACKUP_NAME = /^([0-9a-f]{40}|[0-9a-f]{64})(\.reduced)?\.bundle(\.sha256)?$/;
 const DOCS = 'docs/futures-holdout.md, "Where the T28 records live"';
 /** Fixed identity and dates, so the reduced bundle of one store head is the same bytes every time. */
 const SNAPSHOT_DATE = '2000-01-01T00:00:00Z';
@@ -170,19 +181,73 @@ function verifyBundle(store, file, expectHead) {
     }
 }
 
+/** `keep` as an integer of at least 1 (BACKUP_KEEP_INVALID). */
+function checkKeep(keep) {
+    if (!Number.isInteger(keep) || keep < 1) {
+        fail('BACKUP_KEEP_INVALID', `--keep must be a whole number of at least 1 (${DOCS})`);
+    }
+    return keep;
+}
+
+/** Move `files` to the trash with `command`: BACKUP_TRASH_MISSING when it is not there, else BACKUP_TRASH_FAILED. */
+function trashFiles(command, files) {
+    try {
+        execFileSync(command, ['--', ...files], {stdio: ['ignore', 'ignore', 'ignore']});
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            fail('BACKUP_TRASH_MISSING', 'The trash command is not installed (trash-cli): the new backup is kept and ' +
+                `no older backup was moved; install trash-cli and run the backup again (${DOCS})`);
+        }
+        fail('BACKUP_TRASH_FAILED', 'The trash command failed: the new backup is kept; older backups may remain ' +
+            `in <backup-dir>; check them and run the backup again (${DOCS})`);
+    }
+}
+
+/**
+ * Keep the backups of the newest `keep` store heads in `root`; move every older set (bundle and `.sha256`, full and
+ * reduced) to the trash. Newest is by the store's commit order, and `head` (the backup just made) always stays. A file
+ * that is not a backup name, one that is not a plain file, and a head the store does not know are left alone.
+ * @returns {string[]} the names moved to the trash
+ */
+function pruneBackups(store, root, head, {keep, trashCommand}) {
+    const order = new Map(store.git(['rev-list', '--all']).split('\n').filter(Boolean).map((h, i) => [h, i]));
+    order.set(head, -1);
+    const sets = new Map();
+    for (const name of fs.readdirSync(root)) {
+        const match = BACKUP_NAME.exec(name);
+        if (!match || !order.has(match[1]) || !isFile(path.join(root, name))) continue;
+        sets.set(match[1], (sets.get(match[1]) || []).concat(name));
+    }
+    const newestFirst = [...sets.keys()].sort((a, b) => order.get(a) - order.get(b));
+    const trashed = [];
+    for (const old of newestFirst.slice(keep)) {
+        const names = sets.get(old).sort();
+        trashFiles(trashCommand, names.map((n) => path.join(root, n)));
+        trashed.push(...names);
+    }
+    return trashed;
+}
+
 /**
  * Back the store up (see the file comment). Refuses with checkClean's codes (the store must be a clean, committed,
  * remote-free 0700 repository outside this one), checkBackupDir's, then:
  *   BACKUP_BUNDLE_FAILED   git could not write the bundle;
  *   BACKUP_VERIFY_FAILED   `git bundle verify` refused it;
  *   BACKUP_EXISTS_DIFFERENT  a backup of this head exists with another sha256 (or without its sha256 file): left alone;
- *   BACKUP_MISMATCH        the bytes read back do not have the sha256 written.
+ *   BACKUP_MISMATCH        the bytes read back do not have the sha256 written;
+ * and, after the backup is kept, while it moves the older sets to the trash:
+ *   BACKUP_KEEP_INVALID    `keep` is not a whole number of at least 1 (checked before anything is written);
+ *   BACKUP_TRASH_MISSING   the `trash` command is not installed: nothing was moved;
+ *   BACKUP_TRASH_FAILED    `trash` failed.
  * @param {string} dir  the store
  * @param {string} backupDir
- * @param {{repoRoot: string, maxBytes?: number}} options  `maxBytes` is for tests only
- * @returns {{head: string, file: string, sha256: string, reduced: boolean, written: boolean}}
+ * @param {{repoRoot: string, maxBytes?: number, keep?: number, trashCommand?: string}} options  `maxBytes` and
+ *   `trashCommand` are for tests only
+ * @returns {{head: string, file: string, sha256: string, reduced: boolean, written: boolean, trashed: string[]}}
  */
-function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES}) {
+function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES, keep = KEEP_DEFAULT,
+    trashCommand = 'trash'}) {
+    checkKeep(keep);
     const store = records.checkClean(dir, {repoRoot});
     const root = checkBackupDir(backupDir, {repoRoot, storeRoot: store.root});
     const partial = path.join(root, `${store.head}.partial`);
@@ -217,7 +282,8 @@ function backupStore(dir, backupDir, {repoRoot, maxBytes = MAX_BUNDLE_BYTES}) {
             fail('BACKUP_MISMATCH', `The backup ${file} does not have the sha256 written for it: nothing was ` +
                 `removed; check the disk, then follow the recovery steps (${DOCS})`);
         }
-        return {head: store.head, file, sha256, reduced, written};
+        const trashed = pruneBackups(store, root, store.head, {keep, trashCommand});
+        return {head: store.head, file, sha256, reduced, written, trashed};
     } finally {
         dropFile(partial);
     }
@@ -239,4 +305,4 @@ const isLink = (p) => {
 };
 
 module.exports = {backupStore, resolveBackupDir, checkBackupDir, fileSha256, BACKUP_ENV, MAX_BUNDLE_BYTES,
-    DIGESTS_FILE};
+    DIGESTS_FILE, KEEP_DEFAULT};

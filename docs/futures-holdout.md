@@ -120,8 +120,24 @@ left by a kill is harmless: the next run replaces it. Only the files named stay 
   Check the free space and run `git -C <records-dir> fsck`, `trash` the bundle and its `.sha256` file, run the command
   again. A kill between writing the bundle and its `.sha256` file leaves a bundle without one: the next run writes it.
 
-Retention: nothing is pruned. Each store head adds one bundle, up to about 200 MB, and the owner removes old ones with
-`trash`. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
+Retention (issue #611): the backup keeps the backups of the newest 3 store heads and moves every older one to the
+trash. Each store head adds one bundle, up to about 200 MB, and the latest full bundle already holds the whole history,
+so older ones add nothing. The step runs only after the new backup is written and verified (sha256 read back,
+`git bundle verify`): a refused or failed backup moves nothing, and the backup just made is never moved. "Newest" is the
+store's commit order, not the file time. A head's backup is one set: `<head>.bundle` and `<head>.bundle.sha256`, plus
+`<head>.reduced.bundle` and its `.sha256` when there is one; a set is moved whole. Files are moved with the `trash`
+command (trash-cli) and never removed or unlinked: restore one from the trash if you need it. `--keep <n>` changes the
+count (a whole number, at least 1; default 3):
+
+```bash
+npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir> --keep 5
+```
+
+Files that are not backup names, links, and sets of a head the store does not know are never touched. The command's
+output names the files it moved. Two more refusals come after the new backup is kept: `BACKUP_TRASH_MISSING` (the
+`trash` command is not installed: nothing was moved; install trash-cli and run again) and `BACKUP_TRASH_FAILED` (`trash`
+failed: some older sets may remain; check `<backup-dir>` and run again). `BACKUP_KEEP_INVALID` is the refusal for a bad
+`--keep` through the module, before anything is written. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
 the owner clears it with `trash` on the `records-backup-*` folders in the temporary folder.
 
 **The checks.** Before anything is read or written, every command checks the store's shape and refuses with its own

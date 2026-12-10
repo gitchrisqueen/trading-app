@@ -69,7 +69,7 @@ describe('a backup of a store', () => {
         const dest = makeBackupDir();
         const result = backup.backupStore(store, dest, {repoRoot: pub});
         expect(result).toEqual({head, file: `${head}.bundle`, sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-            reduced: false, written: true});
+            reduced: false, written: true, trashed: []});
         expect(fs.readdirSync(dest).sort()).toEqual([`${head}.bundle`, `${head}.bundle.sha256`]);
         const bytes = fs.readFileSync(path.join(dest, `${head}.bundle`));
         expect(sha256(bytes)).toBe(result.sha256);
@@ -99,7 +99,7 @@ describe('a backup of a store', () => {
         const first = backup.backupStore(store, dest, {repoRoot: pub});
         const mtime = fs.statSync(path.join(dest, `${head}.bundle`)).mtimeMs;
         const again = backup.backupStore(store, dest, {repoRoot: pub});
-        expect(again).toEqual(Object.assign({}, first, {written: false}));
+        expect(again).toEqual(Object.assign({}, first, {written: false, trashed: []}));
         expect(fs.statSync(path.join(dest, `${head}.bundle`)).mtimeMs).toBe(mtime);
         write(store, 'eval/futures-holdout/record2.json', '{"synthetic":2}\n');
         const next = commitAll(store);
@@ -145,7 +145,7 @@ describe('the reduced backup of a store whose run outputs are too big', () => {
         const dest = makeBackupDir();
         const first = backup.backupStore(store, dest, {repoRoot: pub, maxBytes: 1});
         const again = backup.backupStore(store, dest, {repoRoot: pub, maxBytes: 1});
-        expect(again).toEqual(Object.assign({}, first, {written: false}));
+        expect(again).toEqual(Object.assign({}, first, {written: false, trashed: []}));
         const other = backup.backupStore(store, makeBackupDir(), {repoRoot: pub, maxBytes: 1});
         expect(other.sha256).toBe(first.sha256);
     });
@@ -425,5 +425,235 @@ describe('the records command, --backup', () => {
         expect(out.every((m) => m.startsWith('usage:'))).toBe(true);
         expect(recordsCli.parseArgs(['--backup', 'x', '--records-dir', 'r']))
             .toEqual({mode: 'backup', backupDir: 'x', recordsDir: 'r'});
+    });
+});
+
+/** A stand-in for `trash`: moves each file it is given into `trashDir` and logs its calls. Never the real trash. */
+function makeTrashStub(mode = 'ok') {
+    const dir = keep(fs.mkdtempSync(path.join(os.tmpdir(), 'records-trash-stub-')));
+    const trashDir = path.join(dir, 'bin');
+    fs.mkdirSync(trashDir);
+    const log = path.join(dir, 'calls.log');
+    const script = path.join(dir, 'trash');
+    const body = mode === 'fail' ? 'exit 3\n'
+        : `echo "$@" >> '${log}'\nfor f in "$@"; do [ "$f" = -- ] || mv "$f" '${trashDir}/'; done\n`;
+    fs.writeFileSync(script, `#!/bin/sh\n${body}`, {mode: 0o755});
+    return {script, trashDir, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n')
+        .filter(Boolean) : [])};
+}
+
+/** Commit `n` more times in the store, backing up after each; returns the heads, oldest first. */
+function backUpMany(store, pub, dest, n, options = {}) {
+    const heads = [];
+    for (let i = 0; i < n; i++) {
+        write(store, `eval/futures-holdout/r${Date.now()}-${heads.length}-${Math.random()}.json`, '{"n":1}\n');
+        heads.push(commitAll(store));
+        backup.backupStore(store, dest, Object.assign({repoRoot: pub}, options));
+    }
+    return heads;
+}
+const names = (head) => [`${head}.bundle`, `${head}.bundle.sha256`];
+const commitNew = (store, name) => {
+    write(store, `eval/futures-holdout/${name}.json`, `{"name":"${name}"}\n`);
+    return commitAll(store);
+};
+
+describe('keeping only the newest backups', () => {
+    test('5 backups, keep 3 by default: the 2 oldest sets go to the trash, nothing is removed', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 5, {trashCommand: stub.script});
+        expect(fs.readdirSync(dest).sort()).toEqual(heads.slice(2).flatMap(names).sort());
+        expect(fs.readdirSync(stub.trashDir).sort()).toEqual(heads.slice(0, 2).flatMap(names).sort());
+        // One call per old set, each with both of its files
+        expect(stub.calls()).toHaveLength(2);
+        expect(stub.calls()[0]).toContain(`${heads[0]}.bundle.sha256`);
+        // The kept bundles still verify
+        for (const head of heads.slice(2)) {
+            expect(git(store, 'bundle', 'verify', path.join(dest, `${head}.bundle`))).toBeDefined();
+        }
+    });
+
+    test('the command names what was trashed; a run with nothing old trashes nothing', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 3, {trashCommand: stub.script});
+        expect(stub.calls()).toEqual([]);
+        commitNew(store, 'more');
+        const out = [];
+        expect(recordsCli.run(['--records-dir', store, '--backup', dest], (m) => out.push(m),
+            {repoRoot: pub, trashCommand: stub.script})).toBe(0);
+        expect(out[0]).toContain('Moved to the trash, as older than the newest backups kept: ' +
+            `${names(heads[0]).join(', ')}.`);
+        expect(out[0]).not.toContain(dest);
+    });
+
+    test('--keep n keeps n; keep 1 leaves only the new backup', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 4, {keep: 2, trashCommand: stub.script});
+        expect(fs.readdirSync(dest).sort()).toEqual(heads.slice(2).flatMap(names).sort());
+        const last = commitNew(store, 'last');
+        const out = [];
+        expect(recordsCli.run(['--records-dir', store, '--backup', dest, '--keep', '1'], (m) => out.push(m),
+            {repoRoot: pub, trashCommand: stub.script})).toBe(0);
+        expect(fs.readdirSync(dest).sort()).toEqual(names(last).sort());
+    });
+
+    test('a reduced set is kept or trashed with its head, together with a full one of the same head', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const first = commitNew(store, 'a');
+        backup.backupStore(store, dest, {repoRoot: pub, maxBytes: 1, keep: 9, trashCommand: stub.script});
+        backup.backupStore(store, dest, {repoRoot: pub, keep: 9, trashCommand: stub.script});
+        const firstFiles = [`${first}.bundle`, `${first}.bundle.sha256`, `${first}.reduced.bundle`,
+            `${first}.reduced.bundle.sha256`];
+        expect(fs.readdirSync(dest).sort()).toEqual(firstFiles);
+        const later = backUpMany(store, pub, dest, 3, {maxBytes: 1, trashCommand: stub.script});
+        const reducedNames = (h) => [`${h}.reduced.bundle`, `${h}.reduced.bundle.sha256`];
+        expect(fs.readdirSync(dest).sort()).toEqual(later.flatMap(reducedNames).sort());
+        expect(fs.readdirSync(stub.trashDir).sort()).toEqual(firstFiles);
+    });
+
+    test('newest is by the store commit order, not by file time', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 3, {trashCommand: stub.script});
+        // Make the newest bundle look the oldest by file time
+        const past = new Date('2001-01-01T00:00:00Z');
+        for (const n of names(heads[2])) fs.utimesSync(path.join(dest, n), past, past);
+        const next = commitNew(store, 'n');
+        backup.backupStore(store, dest, {repoRoot: pub, keep: 2, trashCommand: stub.script});
+        expect(fs.readdirSync(dest).sort()).toEqual([...names(heads[2]), ...names(next)].sort());
+    });
+
+    test('the backup just made is never moved', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 2, {trashCommand: stub.script});
+        git(store, 'branch', 'side', heads[0]);
+        const head = commitNew(store, 's');
+        backup.backupStore(store, dest, {repoRoot: pub, keep: 1, trashCommand: stub.script});
+        expect(fs.readdirSync(dest).sort()).toEqual(names(head).sort());
+    });
+
+    test('files that are not backups, links, and heads the store does not know are left alone', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const stranger = 'f'.repeat(40);
+        write(dest, 'notes.txt', 'mine\n');
+        write(dest, `${stranger}.bundle`, 'x');
+        write(dest, `${stranger}.bundle.sha256`, 'x');
+        const heads = backUpMany(store, pub, dest, 3, {trashCommand: stub.script});
+        fs.symlinkSync(path.join(dest, 'notes.txt'), path.join(dest, `${heads[0]}.reduced.bundle`));
+        commitNew(store, 'z');
+        backup.backupStore(store, dest, {repoRoot: pub, keep: 1, trashCommand: stub.script});
+        expect(fs.readdirSync(dest)).toEqual(expect.arrayContaining(['notes.txt', `${stranger}.bundle`,
+            `${stranger}.bundle.sha256`, `${heads[0]}.reduced.bundle`]));
+        expect(fs.readdirSync(stub.trashDir)).not.toContain(`${heads[0]}.reduced.bundle`);
+        expect(fs.readdirSync(stub.trashDir)).toContain(`${heads[0]}.bundle`);
+    });
+
+    test('a second run is idempotent: same files, nothing more trashed', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        backUpMany(store, pub, dest, 5, {trashCommand: stub.script});
+        const before = fs.readdirSync(dest).sort();
+        const calls = stub.calls().length;
+        const again = backup.backupStore(store, dest, {repoRoot: pub, trashCommand: stub.script});
+        expect(again.written).toBe(false);
+        expect(again.trashed).toEqual([]);
+        expect(fs.readdirSync(dest).sort()).toEqual(before);
+        expect(stub.calls()).toHaveLength(calls);
+    });
+});
+
+describe('what the retention refuses, and what it leaves alone', () => {
+    test('a missing trash command refuses with BACKUP_TRASH_MISSING and moves nothing; the new backup stays', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 3, {trashCommand: stub.script});
+        const head = commitNew(store, 'm');
+        const missing = path.join(os.tmpdir(), 'no-such-trash-command-for-tests');
+        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub, trashCommand: missing})))
+            .toBe('BACKUP_TRASH_MISSING');
+        expect(fs.readdirSync(dest).sort()).toEqual([...heads, head].flatMap(names).sort());
+        expect(fs.readdirSync(stub.trashDir)).toEqual([]);
+        const out = [];
+        expect(recordsCli.run(['--records-dir', store, '--backup', dest], (m) => out.push(m),
+            {repoRoot: pub, trashCommand: missing})).toBe(1);
+        expect(out[0]).toMatch(/^\[futures-records\] BACKUP_TRASH_MISSING: /);
+    });
+
+    test('a trash command that fails refuses with BACKUP_TRASH_FAILED', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const heads = backUpMany(store, pub, dest, 2, {keep: 5});
+        commitNew(store, 'f');
+        const failing = makeTrashStub('fail');
+        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub, keep: 1, trashCommand: failing.script})))
+            .toBe('BACKUP_TRASH_FAILED');
+        expect(fs.readdirSync(dest)).toEqual(expect.arrayContaining(names(heads[0])));
+    });
+
+    test('a failed or refused backup moves nothing', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        const stub = makeTrashStub();
+        const heads = backUpMany(store, pub, dest, 3, {trashCommand: stub.script});
+        commitNew(store, 'v');
+        const spy = jest.spyOn(fs, 'renameSync').mockImplementation(() => {
+            throw new Error('disk');
+        });
+        expect(() => backup.backupStore(store, dest, {repoRoot: pub, keep: 1, trashCommand: stub.script})).toThrow();
+        spy.mockRestore();
+        // A dirty store is refused before anything is written or moved
+        write(store, 'dirty.txt', 'x');
+        expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub, keep: 1, trashCommand: stub.script})))
+            .toMatch(/^RECORDS_/);
+        expect(fs.readdirSync(dest).sort()).toEqual(heads.flatMap(names).sort());
+        expect(stub.calls()).toEqual([]);
+    });
+
+    test('keep must be a whole number of at least 1, checked before anything is written', () => {
+        const {store} = makeFilledStore();
+        const pub = keep(makePublicRepo());
+        const dest = makeBackupDir();
+        for (const bad of [0, -1, 1.5, '3', NaN]) {
+            expect(codeOf(() => backup.backupStore(store, dest, {repoRoot: pub, keep: bad})))
+                .toBe('BACKUP_KEEP_INVALID');
+        }
+        expect(fs.readdirSync(dest)).toEqual([]);
+        expect(backup.KEEP_DEFAULT).toBe(3);
+    });
+
+    test('--keep is read only with --backup, once, and as a whole number of at least 1', () => {
+        expect(recordsCli.parseArgs(['--backup', 'x', '--keep', '2', '--records-dir', 'r']))
+            .toEqual({mode: 'backup', backupDir: 'x', keep: 2, recordsDir: 'r'});
+        for (const bad of [['--check', '--keep', '2'], ['--keep', '2'], ['--backup', '--keep', '0'],
+            ['--backup', '--keep', 'x'], ['--backup', '--keep', '1.5'], ['--backup', '--keep', '1', '--keep', '2'],
+            ['--backup', '--keep']]) {
+            expect(() => recordsCli.parseArgs(bad)).toThrow();
+        }
     });
 });
