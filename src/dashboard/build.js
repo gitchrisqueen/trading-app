@@ -11,7 +11,8 @@
  * merged paper-account module (src/forward/paperaccount.js), imported, never copied: every paper fill is booked again
  * with `applyFill` and every snapshot is valued again with `snapshotOf`, at the snapshot's own mark and funding. A
  * snapshot whose recomputed equity differs from the one the runner logged is reported (`ledger_check`). Nothing here
- * judges the test: it shows no pass or fail, and no early verdict (section 5.2 of the pre-registration).
+ * judges the test: it shows no pass or fail, and no early verdict (section 5.2 of the pre-registration). The one
+ * verdict it carries is the futures test's word, from the reviewed constant in src/dashboard/t28verdict.js.
  */
 
 'use strict';
@@ -20,6 +21,7 @@ const pa = require('../forward/paperaccount');
 const carry = require('../strategies/carry');
 const {findLeaks} = require('./leak');
 const {checklistLines, labelOf} = require('./t28titles');
+const {T28_VERDICT, verdictWord} = require('./t28verdict');
 
 const SCHEMA = 'trading-app-dashboard/1';
 const DAY_MS = 86400000;
@@ -35,6 +37,10 @@ const TESTNET_NOTE = 'Tests the order path, not the strategy.';
 /** Ruling on licensed market data: T28 numbers stay private; the page shows only the final verdict word. */
 const T28_NOTE = 'This test uses licensed market data, so its numbers stay private. When it ends, this page shows ' +
     'only the verdict: passed or failed.';
+/** Once the T28 verdict is set: the only line about the test besides the verdict word. */
+const T28_ENDED_NOTE = 'This test uses licensed market data, so its numbers stay private.';
+/** Once the T28 verdict is set, an unfinished step shows as this, never as its label. */
+const T28_NOT_RUN = 'Not run: the test ended';
 /** carry-shadow STATUS outcomes that are fine (docs/carry-shadow.md); any other outcome needs a look. */
 const QUIET_OUTCOMES = ['filled', 'hold', 'skip'];
 const ORDER_STATES = {fill: 'filled', order_refused: 'refused', cancel: 'cancelled'};
@@ -196,39 +202,52 @@ function carryTestnet(log, nowMs, clean) {
 
 /**
  * The #418 checklist (`- [ ]` and `- [x]` lines of the issue body), each line shown only as its curated label
- * (src/dashboard/t28titles.js) and its done state. T28 results are never read.
+ * (src/dashboard/t28titles.js) and its done state. T28 results are never read. With a verdict word (`passed` or
+ * `failed`, already checked), the card is `ended` and says only that and the word, and an unfinished step shows as
+ * not run, never by its label.
  */
-function futuresT28(issue, clean) {
+function futuresT28(issue, clean, word) {
     const card = {id: 'futures-t28', title: 'Futures supply-and-demand test (T28)', judged: true, status: 'unknown',
         status_note: '', last_update: null, next_event: null};
-    const section = {issue: 418, checklist: [], results_published: false, note: T28_NOTE};
+    const section = {issue: 418, checklist: [], verdict: word, results_published: word !== null,
+        note: word === null ? T28_NOTE : T28_ENDED_NOTE};
     if (!issue.value) {
         card.status_note = unread(issue, 'issue 418 file');
-        return {card, section};
+    } else {
+        section.checklist = checklistLines(issue.value.body || '').map((l) => ({
+            item: word !== null && !l.done ? T28_NOT_RUN : clean(labelOf(l.text), 400), done: l.done}));
+        const done = section.checklist.filter((c) => c.done).length;
+        card.status = 'waiting';
+        card.status_note = `${done} of ${section.checklist.length} checklist items done; the test runs after its ` +
+            'freeze.';
     }
-    section.checklist = checklistLines(issue.value.body || '').map((l) => ({item: clean(labelOf(l.text), 400),
-        done: l.done}));
-    const done = section.checklist.filter((c) => c.done).length;
-    card.status = 'waiting';
-    card.status_note = `${done} of ${section.checklist.length} checklist items done; the test runs after its freeze.`;
+    if (word !== null) {
+        Object.assign(card, {status: 'ended', status_note: `The test has ended. Verdict: ${word}.`});
+    }
     return {card, section};
 }
 
 /**
- * @param {{nowMs: number, paperLedger: Object, watchStatus: Object, testnetLog: Object, issue418: Object}} input
+ * @param {{nowMs: number, paperLedger: Object, watchStatus: Object, testnetLog: Object, issue418: Object,
+ *        t28Verdict: Object}} input
  *        `paperLedger.value` is `{point0, lines}` (the POINT0 record and every record, in ledger order),
  *        `watchStatus.value` a carry-fwd-watch-status/1 object, `testnetLog.value` the order-log lines,
  *        `issue418.value` `{body}`. `denyHashes`: free text holding a denied term is withheld (src/dashboard/leak.js).
+ *        `t28Verdict` defaults to the committed constant (src/dashboard/t28verdict.js); the tests pass others.
  * @returns {Object} the dashboard.json object
+ * @throws when the T28 verdict word is not null, `passed` or `failed`
  */
-function buildDashboard({nowMs, paperLedger, watchStatus, testnetLog, issue418, denyHashes = []}) {
+function buildDashboard({nowMs, paperLedger, watchStatus, testnetLog, issue418, denyHashes = [],
+    t28Verdict = T28_VERDICT}) {
+    const word = verdictWord(t28Verdict);
     const clean = (text, max) => safeText(text, max, denyHashes);
     const paper = carryPaper(paperLedger, watchStatus, nowMs, clean);
     const testnet = carryTestnet(testnetLog, nowMs, clean);
-    const t28 = futuresT28(issue418, clean);
+    const t28 = futuresT28(issue418, clean, word);
     return {schema: SCHEMA, generated_at: iso(nowMs), next_update: iso(nextUpdate(nowMs)),
         tests: [paper.card, testnet.card, t28.card], carry_paper: paper.section, carry_testnet: testnet.section,
         futures_t28: t28.section, past_results: PAST_RESULTS.map((r) => Object.assign({}, r))};
 }
 
-module.exports = {buildDashboard, nextUpdate, safeText, SCHEMA, MIN_DAYS, CAP_DAYS, PAPER_NOTE, TESTNET_NOTE, T28_NOTE};
+module.exports = {buildDashboard, nextUpdate, safeText, SCHEMA, MIN_DAYS, CAP_DAYS, PAPER_NOTE, TESTNET_NOTE, T28_NOTE,
+    T28_ENDED_NOTE, T28_NOT_RUN};

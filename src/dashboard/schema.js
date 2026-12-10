@@ -4,7 +4,8 @@
 
 /**
  * A check of a `dashboard.json` object against schema `trading-app-dashboard/1` (the contract in #530;
- * docs/dashboard.md). Every field of the contract must be present with its type; a number may be null; extra fields are
+ * docs/dashboard.md). Every field of the contract must be present with its type, except the optional ones a spec lists
+ * under `$optional` (fields added after files were already published); a number may be null; extra fields are
  * allowed. Returns the problems, empty when the object is valid. Pure.
  */
 
@@ -34,7 +35,9 @@ function check(value, spec, where, problems) {
         const v = value[key];
         const at = `${where}.${key}`;
         if (!(key in value)) {
-            problems.push(`${at}: missing`);
+            if (!(spec.$optional || []).includes(key)) {
+                problems.push(`${at}: missing`);
+            }
         } else if (Array.isArray(rule)) {
             if (!Array.isArray(v)) {
                 problems.push(`${at}: not a list`);
@@ -72,7 +75,9 @@ const SPEC = {
         orders: [{at: 'iso', side: 'strOrNull', amount_usd: 'num',
             state: (v) => ['filled', 'refused', 'cancelled'].includes(v), reason: 'strOrNull'}],
         alerts_24h: 'num'},
-    futures_t28: {issue: (v) => v === 418, checklist: [{item: 'str', done: 'bool'}], results_published: 'bool'},
+    // `verdict` (null, `passed` or `failed`) is optional: a file written before it existed reads as null.
+    futures_t28: {$optional: ['verdict'], issue: (v) => v === 418, checklist: [{item: 'str', done: 'bool'}],
+        verdict: (v) => v === null || v === 'passed' || v === 'failed', results_published: 'bool'},
     past_results: [{title: 'str', summary: 'str', link: (v) => typeof v === 'string' &&
         v.startsWith('https://github.com/gitchrisqueen/trading-app/')}],
 };
