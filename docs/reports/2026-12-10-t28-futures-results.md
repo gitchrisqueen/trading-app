@@ -58,9 +58,12 @@ entry is one digest over every file under it):
 | `walkforward/` | the walk-forwards and their doubled-cost runs |
 
 The operator of the host that ran the test holds the private store and its salt, and the private Decision-Log records
-that. The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a private folder under
-ruling 297 (3). Neither the folder nor the salt is published. The backup is the full bundle (not the reduced one); its
-sha256 check and `git bundle verify` passed when re-run on 2026-12-10. How a backup is made, checked and restored is in
+that. This is the host operator that [futures-holdout.md](../futures-holdout.md) treats as trusted; the repository owner
+chose the backup folder and is the person to ask about the store or a restore. The store's final head, the one named in
+`eval/futures-records.sha256`, is backed up to a private folder under ruling 297 (3). Neither the folder nor the salt is
+published. The operator reports that the backup is the full bundle (not the reduced one) and that its sha256 check and
+`git bundle verify` passed when re-run on 2026-12-10; those facts rest on the private records and no public file shows
+them. How a backup is made, checked and restored is in
 [futures-holdout.md](../futures-holdout.md), "Where the T28 records live" (the paragraph "Check a backup, and restore
 from it"). The rule is in [the pre-registration](../go-no-go/preregistration-futures.md), section 6 ("The backup",
 ruling 297 (3)) and section 7 ("Where the records live").
