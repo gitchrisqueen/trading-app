@@ -278,43 +278,101 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 ### Run the six cells
 
 In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
-caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
-24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. The trial ledger refuses a dirty working tree, so
-check first that `git status --porcelain` prints nothing. The walk-forward, its trials and its log go to the records
-store (issue #572): `FUTURES_RECORDS_DIR` names it, the walk-forward writes `<records-dir>/walkforward/<id>/` and
-`<records-dir>/eval/trials/fsd-*.jsonl`, and the log is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
+caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under the
+pre-registration's wrapper with a 24 h cap (its section 6, "Running the cells"). Do not pass `--quiet`: the scoring
+reads the log. The trial ledger refuses a dirty working tree, so check first that `git status --porcelain` prints
+nothing. The walk-forward, its trials and its log go to the records store (issue #572): `FUTURES_RECORDS_DIR` names
+it, the walk-forward writes `<records-dir>/walkforward/<id>/` and `<records-dir>/eval/trials/fsd-*.jsonl`, and the log
+is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
 with no store is refused before it writes anything (`RECORDS_DIR_MISSING`), and so is a trial of an `fsd-` family or
 writer into the repository's ledger (`PRIVATE_LEDGER`). Commit the store after each cell, then back it up with
 `--backup`.
 `set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
 time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
 
+The block runs one cell. Set `FAM` and `A` for each cell in turn, in this order: `fsd-es-daily`, `fsd-es-hourly`,
+`fsd-nq-daily`, `fsd-nq-hourly`, `fsd-gc-daily`, `fsd-gc-hourly`. Other examples in this document use `-a1`; the T28
+run uses `-a2`, and `-a3` for the one cell the pre-registration's third amendment replays (its section 6, "Runs, ids and
+caps").
+
 ```bash
 set -o pipefail
 export FUTURES_RECORDS_DIR=<records-dir>
 mkdir -p "$FUTURES_RECORDS_DIR/fsd-logs"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --id fsd-es-daily-a1 \
-  --writer fsd-es-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --id fsd-es-hourly-a1 \
-  --writer fsd-es-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-hourly-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --id fsd-nq-daily-a1 \
-  --writer fsd-nq-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --id fsd-nq-hourly-a1 \
-  --writer fsd-nq-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-hourly-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --id fsd-gc-daily-a1 \
-  --writer fsd-gc-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --id fsd-gc-hourly-a1 \
-  --writer fsd-gc-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-hourly-a1.log"
+FAM=<walk-forward family>      # for example fsd-es-daily
+A=<attempt>                    # for example a2
+systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- "backtests/futures-sd/$FAM.walkforward.json" --id "$FAM-$A" \
+  --writer "$FAM" 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/${FAM#fsd-}-$A.log"
+echo $?
 ```
 
-The doubled-cost run of each cell (`npm run backtest:walkforward-costs2x -- <records-dir>/walkforward/<id> ...`)
-reads and writes in the store the same way.
+### The doubled-cost run of each cell
+
+After a cell's walk-forward has finished (exit code 0, `progress.json` `done`, a `metrics.json`), run its doubled-cost
+re-run. It reads and writes in the store the same way, under the same wrapper as the walk-forward and the 24 h cap
+(the pre-registration, section 6, "Running the cells"). `--id` and `--writer` are required; the command prints its
+usage text without them. The id is `<walk-forward family>-costs2x-<attempt>`, the writer
+`<walk-forward family>-costs2x`:
+
+```bash
+set -o pipefail
+export FUTURES_RECORDS_DIR=<records-dir>
+FAM=<walk-forward family>      # for example fsd-nq-hourly
+A=<attempt>                    # for example a2
+systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h \
+  npm run backtest:walkforward-costs2x -- "$FUTURES_RECORDS_DIR/walkforward/$FAM-$A" \
+  --id "$FAM-costs2x-$A" --writer "$FAM-costs2x" 2>&1 \
+  | tee "$FUTURES_RECORDS_DIR/fsd-logs/${FAM#fsd-}-costs2x-$A.log"
+echo $?
+test -f "$FUTURES_RECORDS_DIR/walkforward/$FAM-$A/costs2x/$FAM-costs2x-$A/costs2x.json" && echo "costs2x.json written"
+```
+
+It writes `walkforward/<walk-forward id>/costs2x/<costs2x id>/costs2x.json`, the folder the score's `--costs2x` takes
+([eval-futures-score.md](eval-futures-score.md), "The command"). A walk-forward whose every fold was flat gets an
+all-flat `costs2x.json` (`"all_flat": true`) and no run. Commit the store and back it up.
+
+### The random-entry baselines of each test run
+
+Before the score, every test run of every walk-forward needs its `baselines.json`: the score reads its weekly
+random-entry series as B3's benchmark ([eval-futures-score.md](eval-futures-score.md), "What it needs"), and without it
+B3 cannot be computed, which counts as not passing. The pre-registration's third amendment (section 6) adds this step
+to the run procedure; it is a step the pre-registered A7 and B3 already require, not a new criterion. After a cell's
+walk-forward and its doubled-cost run, run it on each of that walk-forward's test runs, one at a time, under the same
+wrapper with the 4 h cap of every command other than a walk-forward and its doubled-cost run (the pre-registration,
+section 6, "Running the cells"), and read each exit code. `NODE_OPTIONS` gives Node a heap under the 8G `MemoryMax`
+(`npm run backtest:baselines` passes no heap flag; [backtest-baselines.md](backtest-baselines.md)):
+
+```bash
+set -o pipefail
+export FUTURES_RECORDS_DIR=<records-dir>
+ID=<walk-forward id>      # for example fsd-nq-hourly-a2
+WF="$FUTURES_RECORDS_DIR/walkforward/$ID"
+if [ ! -f "$WF/metrics.json" ]; then
+  echo "no finished walk-forward $ID: check the id; do not start the score"
+else
+  n=0; ok=yes
+  for run in "$WF/runs"/f*-test-*; do
+    [ -d "$run" ] || continue   # no test run at all: the pattern matches nothing
+    NODE_OPTIONS=--max-old-space-size=7000 systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 \
+      nice -n 10 timeout --signal=TERM 4h npm run backtest:baselines -- "$run" 2>&1 \
+      | tee -a "$FUTURES_RECORDS_DIR/fsd-logs/$ID-baselines.log" || { echo "stopped at $run"; ok=no; break; }
+    test -f "$run/baselines.json" || { echo "no baselines.json in $run"; ok=no; break; }
+    n=$((n + 1))
+  done
+  [ "$n" = 0 ] && [ "$ok" = yes ] && echo "no test run: all-flat (confirm all_flat is true in its costs2x.json)"
+  echo "test runs with baselines: $n; finished: $ok"
+fi
+```
+
+A missing or mistyped id prints "no finished walk-forward" and runs nothing. When it prints "no test run: all-flat",
+confirm it: the cell's `costs2x/<costs2x id>/costs2x.json` must hold `"all_flat": true`. If it does not, stop: a
+walk-forward that traded has test runs. Stop on any failure and do not start the score. A stopped loop can be run
+again whole: the command rewrites `baselines.json` and replaces the baselines section of `report.md`. Commit the store
+after each cell's baselines and back it up with `--backup` ("Before the first run", step 0). The baselines read the
+held contract's bars of the test window through the read guard, and write only into that run folder in the store
+(`baselines.json` and a section of its `report.md`; [backtest-baselines.md](backtest-baselines.md), "A CME futures
+run"). The T28 run uses its `-a2` (or `-a3`) ids here, as the pre-registration's section 6 says.
 
 ### If a cell stops partway
 
