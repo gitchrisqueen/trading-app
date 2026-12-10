@@ -278,39 +278,33 @@ relative path `data/cme`. Stop, and do not run, if any check below differs from 
 ### Run the six cells
 
 In this order, one at a time, with the ids, writers and log names of the pre-registration (section 6, "Runs, ids and
-caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under a
-24 h `timeout`. Do not pass `--quiet`: the scoring reads the log. The trial ledger refuses a dirty working tree, so
-check first that `git status --porcelain` prints nothing. The walk-forward, its trials and its log go to the records
-store (issue #572): `FUTURES_RECORDS_DIR` names it, the walk-forward writes `<records-dir>/walkforward/<id>/` and
-`<records-dir>/eval/trials/fsd-*.jsonl`, and the log is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
+caps"; the same names as the score command in [eval-futures-score.md](eval-futures-score.md)). Each runs under the
+pre-registration's wrapper with a 24 h cap (its section 6, "Running the cells"). Do not pass `--quiet`: the scoring
+reads the log. The trial ledger refuses a dirty working tree, so check first that `git status --porcelain` prints
+nothing. The walk-forward, its trials and its log go to the records store (issue #572): `FUTURES_RECORDS_DIR` names
+it, the walk-forward writes `<records-dir>/walkforward/<id>/` and `<records-dir>/eval/trials/fsd-*.jsonl`, and the log
+is tee'd to `<records-dir>/fsd-logs/`. An `fsd-` walk-forward
 with no store is refused before it writes anything (`RECORDS_DIR_MISSING`), and so is a trial of an `fsd-` family or
 writer into the repository's ledger (`PRIVATE_LEDGER`). Commit the store after each cell, then back it up with
 `--backup`.
 `set -o pipefail` makes the pipeline fail when the walk-forward fails, not only when `tee` does. **Run one cell at a
 time and read its exit code (`echo $?`) before starting the next**; do not paste the six as one block unattended.
 
+The block runs one cell. Set `FAM` and `A` for each cell in turn, in this order: `fsd-es-daily`, `fsd-es-hourly`,
+`fsd-nq-daily`, `fsd-nq-hourly`, `fsd-gc-daily`, `fsd-gc-hourly`. Other examples in this document use `-a1`; the T28
+run uses `-a2`, and `-a3` for the one cell the pre-registration's third amendment replays (its section 6, "Runs, ids and
+caps").
+
 ```bash
 set -o pipefail
 export FUTURES_RECORDS_DIR=<records-dir>
 mkdir -p "$FUTURES_RECORDS_DIR/fsd-logs"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-daily.walkforward.json --id fsd-es-daily-a1 \
-  --writer fsd-es-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-es-hourly.walkforward.json --id fsd-es-hourly-a1 \
-  --writer fsd-es-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/es-hourly-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-daily.walkforward.json --id fsd-nq-daily-a1 \
-  --writer fsd-nq-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-nq-hourly.walkforward.json --id fsd-nq-hourly-a1 \
-  --writer fsd-nq-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/nq-hourly-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-daily.walkforward.json --id fsd-gc-daily-a1 \
-  --writer fsd-gc-daily 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-daily-a1.log"
-timeout --signal=TERM 24h \
-  npm run backtest:walkforward -- backtests/futures-sd/fsd-gc-hourly.walkforward.json --id fsd-gc-hourly-a1 \
-  --writer fsd-gc-hourly 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/gc-hourly-a1.log"
+FAM=<walk-forward family>      # for example fsd-es-daily
+A=<attempt>                    # for example a2
+systemd-run --user --scope --collect -p MemoryMax=8G -p CPUWeight=20 nice -n 10 timeout --signal=TERM 24h \
+  npm run backtest:walkforward -- "backtests/futures-sd/$FAM.walkforward.json" --id "$FAM-$A" \
+  --writer "$FAM" 2>&1 | tee "$FUTURES_RECORDS_DIR/fsd-logs/${FAM#fsd-}-$A.log"
+echo $?
 ```
 
 ### The doubled-cost run of each cell

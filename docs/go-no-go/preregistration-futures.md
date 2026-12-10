@@ -384,8 +384,9 @@ exists:
 5. **The replay** (18:14 and 18:56 UTC). The gate's trial-code check (`sameCodeAsHead`,
    `src/backtest/futuresholdout.js`) refuses a trial recorded at an earlier commit whose repository differs from the
    run commit's outside the paths it allows. PRs #602 and #604 changed code, so the finished cell's `-a2` trials would
-   be refused. That cell's walk-forward is therefore replayed at the new run commit with an `-a3` id: `fsd-<root>-<preset>-a3`, and
-   `fsd-<root>-<preset>-costs2x-a3` for its doubled-cost run. It is ruled a replay forced by a pre-freeze defect, not a
+   be refused. That cell's walk-forward is therefore replayed at the new run commit with an `-a3` id:
+   `fsd-<root>-<preset>-a3`, and `fsd-<root>-<preset>-costs2x-a3` for its doubled-cost run. It is ruled a replay forced
+   by a pre-freeze defect, not a
    re-run. It is deterministic: the same config, the same dataset and the same walk-forward code (no file the
    walk-forward command requires changed between 93c6cb6 and the new frozen commit; PRs #602 and #604 changed the
    doubled-cost command, the score and their docs and tests). Its `-a2` folder and logs stay in the store, and its
@@ -527,7 +528,8 @@ strategy and the code. The holdout read has its own re-run rule (section 7 item 
 - **The random-entry baselines** (third amendment, item 8; 2026-12-10 02:35 UTC). After a cell's walk-forward and its
   doubled-cost run, and before the score, run `npm run backtest:baselines -- <test run folder>` on every test run of
   that walk-forward (`<records-dir>/walkforward/<id>/runs/f<NN>-test-c<NN>`), one at a time, under the wrapper
-  with the 4 h cap, with `FUTURES_RECORDS_DIR` set and the log tee'd to `<records-dir>/fsd-logs/`. Read each exit
+  with the 4 h cap, with `FUTURES_RECORDS_DIR` set, `NODE_OPTIONS=--max-old-space-size=7000` (a heap under the 8G
+  `MemoryMax`) and the log tee'd to `<records-dir>/fsd-logs/`. Read each exit
   code, check that the run folder now holds `baselines.json`, and stop on any failure. Commit the store and back it up
   after each cell's baselines. An all-flat walk-forward has no test run and gets none. This is a procedure step that
   the pre-registered A7 and B3 already require, not a new criterion.
