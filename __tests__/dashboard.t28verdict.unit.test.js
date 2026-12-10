@@ -59,7 +59,7 @@ describe('the committed verdict constant', () => {
 
 describe('the exporter with a verdict (#533 follow-up)', () => {
     test('unset: the futures card and section are what they were before the verdict field', () => {
-        for (const doc of [build(), build({word: null})]) {
+        for (const doc of [build({word: null})]) {
             expect(card(doc)).toEqual({id: 'futures-t28', title: 'Futures supply-and-demand test (T28)', judged: true,
                 status: 'waiting', status_note: '2 of 3 checklist items done; the test runs after its freeze.',
                 last_update: null, next_event: null});
@@ -109,7 +109,7 @@ describe('the exporter with a verdict (#533 follow-up)', () => {
         const doc = JSON.parse(fs.readFileSync(out, 'utf8'));
         expect(doc.futures_t28.verdict).toBe('failed');
         expect(log.pop()).toMatch(/futures-t28 ended$/);
-        expect(run(fx.argsFor(files, out), {log: () => {}})).toBe(0);
+        expect(run(fx.argsFor(files, out), {log: () => {}, verdict: {word: null}})).toBe(0);
         expect(JSON.parse(fs.readFileSync(out, 'utf8')).futures_t28).toMatchObject({verdict: null,
             results_published: false});
     });

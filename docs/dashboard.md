@@ -51,6 +51,16 @@ node scripts/dashboard/export.js \
   number typed into the issue never reaches the
   page, and the exporter logs one line with the count (`<N> of the #418 steps have no label`). The test uses licensed
   market data, so its numbers stay private: the page says so and reads no T28 result.
+
+  When the owner adds or edits a step, check the live issue against the labels (read-only):
+
+  ```bash
+  gh issue view 418 -R gitchrisqueen/trading-app --json body | node scripts/dashboard/t28-labels-check.js
+  ```
+
+  It lists each line with no label, and each line whose lead repeats another line's, and exits 1 when there is one.
+  Add a label for each line by pull request (reword a lead in the issue if two lines share one), and
+  refresh the snapshot `__tests__/fixtures/dashboard/issue418-checklist.json` in the same pull request.
 - **The T28 verdict.** `futures_t28.verdict` is `null`, `"passed"` or `"failed"`, and nothing else. Its one source is
   the reviewed constant in `src/dashboard/t28verdict.js` (`{word: null}` until the results are published; then
   `{word: 'passed'}` or `{word: 'failed'}`, with `results_pr` naming the results pull request, which is not exported).
@@ -63,15 +73,13 @@ node scripts/dashboard/export.js \
   the card and the page are as before. `verdict` is optional in the schema check: a file written before the field
   existed reads as unset.
 
-  When the owner adds or edits a step, check the live issue against the labels (read-only):
-
-  ```bash
-  gh issue view 418 -R gitchrisqueen/trading-app --json body | node scripts/dashboard/t28-labels-check.js
-  ```
-
-  It lists each line with no label, and each line whose lead repeats another line's, and exits 1 when there is one.
-  Add a label for each line by pull request (reword a lead in the issue if two lines share one), and
-  refresh the snapshot `__tests__/fixtures/dashboard/issue418-checklist.json` in the same pull request.
+  To set the word, after the results pull request has merged, change two lines in one pull request: the constant in
+  `src/dashboard/t28verdict.js` (`const T28_VERDICT = Object.freeze({word: 'failed', results_pr: <N>});`, or
+  `'passed'`), and the pin in `__tests__/dashboard.t28verdict.unit.test.js`, test "is null on this change", whose
+  `expect(T28_VERDICT).toEqual({word: null})` becomes the same object. Leave `site/data/dashboard.sample.json` at
+  `"verdict": null`: it is made-up data. The page changes at the next export from a checkout that holds the merged
+  change; check the exported file with
+  `node -e 'console.log(require(process.argv[1]).futures_t28.verdict)' <absolute path to dashboard.json>`.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
 

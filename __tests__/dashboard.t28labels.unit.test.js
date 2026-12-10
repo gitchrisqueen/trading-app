@@ -4,6 +4,11 @@
 
 'use strict';
 
+// These tests pin the exporter with the T28 verdict unset, whatever word the committed constant holds, so setting
+// the word later changes only the constant and its own pin (docs/dashboard.md).
+jest.mock('../src/dashboard/t28verdict', () => Object.assign({}, jest.requireActual('../src/dashboard/t28verdict'),
+    {T28_VERDICT: Object.freeze({word: null})}));
+
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
