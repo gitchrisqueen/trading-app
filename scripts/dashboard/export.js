@@ -16,7 +16,11 @@
  * internal system name are caught only through it. The command makes no network call and writes nothing but `--out`
  * (through a temporary file in the same folder, then a rename).
  *
- * Exit code: 0 written, 1 refused (a leak, a schema problem or a failed write), 2 a usage error.
+ * The T28 verdict word comes only from the reviewed constant in src/dashboard/t28verdict.js; a word other than null,
+ * `passed` or `failed` refuses the export.
+ *
+ * Exit code: 0 written, 1 refused (a leak, a schema problem, a T28 verdict word that is not allowed or a failed
+ * write), 2 a usage error.
  */
 
 'use strict';
@@ -30,6 +34,7 @@ const {buildDashboard} = require('../../src/dashboard/build');
 const {assertPublicSafe, parseDenylist} = require('../../src/dashboard/leak');
 const {validateDashboard} = require('../../src/dashboard/schema');
 const {PENDING_LABEL} = require('../../src/dashboard/t28titles');
+const {T28_VERDICT, verdictWord} = require('../../src/dashboard/t28verdict');
 
 const FLAGS = ['paper-ledger', 'watch-status', 'testnet-log', 'issue418-json', 'denylist', 'out', 'now'];
 const REQUIRED = FLAGS.filter((f) => f !== 'now');
@@ -99,8 +104,11 @@ function readIssue(file) {
     return issue;
 }
 
-/** Build, check and write. Returns the exit code; `log` gets one line per outcome (no input path, no content). */
-function run(argv, {log = console.error} = {}) {
+/**
+ * Build, check and write. Returns the exit code; `log` gets one line per outcome (no input path, no content).
+ * `verdict` is the T28 verdict constant; the tests pass others.
+ */
+function run(argv, {log = console.error, verdict = T28_VERDICT} = {}) {
     let opts;
     let denyHashes;
     try {
@@ -116,9 +124,15 @@ function run(argv, {log = console.error} = {}) {
         log(`dashboard export: ${why}`);
         return 2;
     }
+    try {
+        verdictWord(verdict);
+    } catch (err) {
+        log(`dashboard export: refused, nothing written: ${err.message}`);
+        return 1;
+    }
     let doc;
     try {
-        doc = buildDashboard({nowMs: opts.nowMs,
+        doc = buildDashboard({nowMs: opts.nowMs, t28Verdict: verdict,
             paperLedger: readInput(opts['paper-ledger'], readLedger),
             watchStatus: readInput(opts['watch-status'], readWatch),
             testnetLog: readInput(opts['testnet-log'], (file) => readOrderLog(file, {alert: () => {}})),

@@ -301,6 +301,37 @@
     // True at phone widths (PHONE_QUERY), where the futures checklist starts folded.
     const isPhone = (win) => typeof win.matchMedia === 'function' && win.matchMedia(PHONE_QUERY).matches;
 
+    // Once the futures test has a verdict: the word, the one fixed line, and the steps behind a collapsed toggle.
+    // Only `passed` and `failed` are verdicts; any other value is treated as unset and never shown.
+    const VERDICTS = {passed: 'Passed', failed: 'Failed'};
+    const ENDED_LINE = 'This test uses licensed market data, so its numbers stay private.';
+    const NOT_RUN = 'Not run: the test ended';
+    const stepsLabel = (expanded) => (expanded ? 'Hide the test\'s steps' : 'Show the test\'s steps');
+
+    // The ended view. Unfinished steps read as not run, never by their label, so no step hints at a result.
+    function renderEnded(word, list) {
+        const item = (i) => `<li class="${i.done ? 'is-done' : ''}">${icon(i.done ? 'done' : 'todo')}`
+            + `<span>${esc(i.done ? i.item : NOT_RUN)}</span>`
+            + `<span class="visually-hidden">${i.done ? ', done' : ', not run'}</span></li>`;
+        const steps = list.length === 0 ? ''
+            : '<button type="button" class="fold" id="t28-steps-toggle" aria-expanded="false" '
+                + `aria-controls="t28-steps">${stepsLabel(false)}</button>`
+                + `<ol class="steps" id="t28-steps" hidden>${list.map(item).join('')}</ol>`;
+        return `<div class="verdict">${pill('ended')}<p class="verdict-word" id="t28-verdict">`
+            + `<span class="verdict-label">Verdict</span><strong>${word}</strong></p></div>`
+            + `<p class="fixed-note">${ENDED_LINE}</p>${steps}`;
+    }
+
+    // Opens or closes the ended view's steps; false when the page has no such toggle.
+    function setSteps(doc, expanded) {
+        const btn = doc.getElementById('t28-steps-toggle');
+        if (!btn) return false;
+        btn.setAttribute('aria-expanded', String(expanded));
+        btn.textContent = stepsLabel(expanded);
+        doc.getElementById('t28-steps').hidden = !expanded;
+        return true;
+    }
+
     // Opens or folds the checklist in the page; false when the page has no toggle.
     function setFold(doc, expanded) {
         const btn = doc.getElementById('t28-fold');
@@ -315,6 +346,8 @@
     function renderFutures(f, folded) {
         if (!f) return empty('No data on the futures test yet. It appears after the first export.');
         const list = Array.isArray(f.checklist) ? f.checklist : [];
+        const word = own(VERDICTS, f.verdict);
+        if (word) return renderEnded(word, list);
         const steps = list.length === 0
             ? empty('The checklist could not be read from GitHub.')
             : checklist(list, folded === true);
@@ -390,9 +423,14 @@
         if (fold && typeof fold.addEventListener === 'function') {
             fold.addEventListener('click', () => setFold(doc, fold.getAttribute('aria-expanded') !== 'true'));
         }
+        const steps = doc.getElementById('t28-steps-toggle');
+        if (steps && typeof steps.addEventListener === 'function') {
+            steps.addEventListener('click', () => setSteps(doc, steps.getAttribute('aria-expanded') !== 'true'));
+        }
         return out;
     }
 
-    return {SCHEMA, READ_ERROR, PHONE_QUERY, render, load, boot, showError, setFold, isPhone, esc, fmtTime, fmtDate,
+    return {SCHEMA, READ_ERROR, PHONE_QUERY, render, load, boot, showError, setFold, setSteps, isPhone, esc, fmtTime,
+        fmtDate,
         fmtPct, safeLink, signalText, chart, renderOverview, renderPaper, renderTestnet, renderFutures, renderPast};
 });

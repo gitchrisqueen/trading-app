@@ -222,6 +222,14 @@ th { color: var(--muted); font-weight: 600; }
   border: 1px solid var(--muted); border-radius: var(--radius-control);
 }
 .fold:hover { border-color: var(--accent); }
+/* Once the futures test has a verdict: the Ended pill above the word, the word at the timeline's display size. */
+.verdict { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); margin: var(--s2) 0 0; }
+.verdict-word { display: flex; flex-direction: column; gap: var(--s1); margin: 0; }
+.verdict-label { font-size: 16px; font-weight: 600; color: var(--muted); }
+.verdict-word strong { font-size: 39px; font-weight: 600; line-height: 1.1; }
+.verdict ~ .fold { margin-top: 0; }
+.verdict ~ .steps { margin-top: var(--s3); max-width: var(--measure); }
+.steps[hidden] { display: none; }
 
 .results { list-style: none; margin: 0; padding: 0; }
 .results li { padding: var(--s3) 0; border-bottom: 1px solid var(--rule); max-width: var(--measure); }
@@ -254,6 +262,7 @@ footer {
   .test .facts { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
   .test .facts > div:last-child { grid-column: 1 / -1; }
   .tl-head { font-size: 25px; }
+  .verdict-word strong { font-size: 31px; }
   .tl-legend { flex-direction: column; }
   .tl-legend > div { display: flex; justify-content: space-between; gap: var(--s3); }
   /* The orders table stacks: one block per order, each cell labelled. */
