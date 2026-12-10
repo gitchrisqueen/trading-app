@@ -25,6 +25,11 @@ and it did not. The approval id `t28-futures-sd-holdout-2026-12-08` was never us
 (`fsd-holdout-a1`) was started, and the records store holds no futures access log and no holdout record (its published
 hash list below names neither `eval/futures-access.jsonl` nor `eval/futures-holdout/`). The holdout window stays unread.
 
+The store holds no holdout sets file either. None was made for this run: the holdout is read only if the pooled
+out-of-sample result passes (section 7 item 1), and it did not, so no read needed one. "Too few
+out-of-sample trades" is a statement about the pre-registered trade-count floor and nothing more: section 9 ("What the
+result will and will not mean") says what a failed result does and does not show.
+
 The per-instrument and per-cell figures that section 8 prints below the sentence are in the private report. They
 cannot change the verdict. Detail kept privately.
 
@@ -50,6 +55,10 @@ entry is one digest over every file under it):
 | `results/walkforward-fsdlogs.tar.gz`, `results/walkforward-fsdlogs.tar.gz.sha256`, `results/walkforward-fsdlogs.sha256` | a tarball of `walkforward/` and `fsd-logs/`, its sha256 and its per-file sha256 list |
 | `walkforward/` | the walk-forwards and their doubled-cost runs |
 
+The operator of the host holds the private store and its salt (lane B, for this run). The store's final head, the one
+named in `eval/futures-records.sha256`, is backed up to a private folder under ruling 297 (3). Neither the folder nor
+the salt is published.
+
 The store check (`npm run eval:futures-records -- --records-dir <records-dir> --check`) passes against this file at
 that head, with a clean store.
 
@@ -57,7 +66,7 @@ that head, with a clean store.
 
 | Item | Value |
 |---|---|
-| Frozen commit | `758091ff85168272bdbcd19770dde791610baf56` (the third freeze block, PR #607) |
+| Frozen commit | `758091ff85168272bdbcd19770dde791610baf56` (the merge of PR #606, the third amendment; PR #607's third freeze block records it as the frozen commit) |
 | Run commit | `c482c048800a06754e3160e12f798f89119dd83f`, the merge of PR #607. `git diff 758091f c482c04` touches only `docs/go-no-go/preregistration-futures.md`, so the code of the two commits is identical (section 10) |
 | Dataset | manifest.json sha256 `0d1d18c9659897927c177f6603991b3c088004b10e029ac8981f4166a164ec98`, as in the freeze block |
 | Configs | the six `backtests/futures-sd/fsd-*.walkforward.json` files, with the sha256s of the freeze block |
