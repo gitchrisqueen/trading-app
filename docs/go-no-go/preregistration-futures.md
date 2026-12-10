@@ -17,7 +17,8 @@ block of section 10, after the engine and scoring code of section 6 ("Prerequisi
 go/no-go test was frozen in its own PR. The first freeze PR (#591) added that block and changed no other line of this
 document. Any other change after the freeze invalidates the test, except the second amendment and the re-freeze below,
 which the coordinator ruled after the first run attempt and before any statistic (section 6, "The first run attempt and
-the second amendment").
+the second amendment"), and the third amendment and the third freeze, ruled after the `-a2` run stopped on a pipeline
+gap and before any score (section 6, "The `-a2` run, a pipeline gap and the third amendment").
 
 **Amended before the freeze.** The first amendment PR (#587), merged before the first freeze PR, wrote into this text
 every coordinator and owner ruling made since PR #448 (section 6, "Amendments before the freeze"). By then the
@@ -27,7 +28,10 @@ read, and no strategy result of any S/D configuration on real ES, NQ or GC data 
 #570 used synthetic data). The first run attempt then stopped on an engine error in its first cell's first training
 window, before any metric; while finding the cause, the operator read a few engine event lines of that real-data
 training window (refused brackets and loss-streak pauses), and no metric. The second amendment and the re-freeze PR
-followed, before any statistic existed (section 6). No holdout bar has been read.
+followed, before any statistic existed (section 6). The `-a2` run then finished one cell's walk-forward and stopped when
+that cell's doubled-cost run refused an input the text covers; no score was run. The third amendment encodes the
+pre-registered text for that case and adds a procedure step the criteria already required (section 6). No holdout bar
+has been read.
 
 Words used below. A **cell** is one instrument with one preset: ES, NQ and GC with `daily` and `hourly` make six. A
 **parameter set** is one row of the grid of section 3. **OOS** is a cell's stitched test windows (section 4).
@@ -198,7 +202,11 @@ data. These checks compared prices, volumes or dates of the data with exchange r
 or return. The first run attempt (section 6, "The first run attempt and the second amendment") produced no metric, R
 or trade figure; the operator saw only a few engine event lines of its first training window (refused brackets and
 loss-streak pauses). Nothing in this document was set or changed from them: the second amendment changes the run ids
-and drops bars that belong to no session, a rule keyed on the trade date and the calendar alone.
+and drops bars that belong to no session, a rule keyed on the trade date and the calendar alone. The `-a2` run (section
+6, "The `-a2` run, a pipeline gap and the third amendment") finished one cell's walk-forward, and the operator saw that
+it had no selectable parameter set in any fold; its figures are kept privately. The third amendment changes no
+parameter, criterion, threshold or sentence of section 8: it makes the tools do what sections 4 and 6 already said
+for such a cell, renames that one cell's run, and writes into the run procedure a step that A7 and B3 already needed.
 
 ## 4. Selection
 
@@ -297,7 +305,8 @@ trials. Before the freeze, 11 uncommitted scratch ledgers held fsd- trial lines 
 real-data fsd- trial existed. They were trashed on 2026-12-08 21:22 UTC; a hash manifest is kept privately. (Coordinator
 ruling of 2026-12-08 21:22 UTC, quoted in the [ruling index on #418][ruling-index].) Master's `eval/trials` held 0
 `fsd-` lines at 5da4e69, the master commit the first amendment last merged (`git grep -c fsd- origin/master --
-eval/trials` printed no file), and again at 27dafc5, the master commit the second amendment branches from. Since #572 an
+eval/trials` printed no file), again at 27dafc5, the master commit the second amendment branches from, and at f1a2ab9,
+the master commit the third amendment branches from. Since #572 an
 `fsd-` trial cannot be written to this repository's ledger at all (`PRIVATE_LEDGER`); it goes to the records store
 (section 7).
 
@@ -344,8 +353,75 @@ exists:
     `-a1` cell's records. This amendment publishes the store as it now stands in `eval/futures-records.sha256` (salted
     digests and the store head only), for the record.
 
-**Amendments before the freeze.** The amendment PRs (PR #587, and the second amendment after the first run attempt)
-made these changes, each from a ruling recorded in the Decision-Log on 2026-12-08 or 2026-12-09: a coordinator ruling
+**The `-a2` run, a pipeline gap and the third amendment** (coordinator rulings of 2026-12-09 18:14 and 18:56 UTC and
+2026-12-10 02:35 UTC, under ruling 269, quoted in the [ruling index on #418][ruling-index]; #598, PR #602; #600, PR
+#604). Written before any score of the test exists:
+
+1. **What happened.** The `-a2` run, at run commit 93c6cb6 (re-freeze PR #597's merge; frozen commit b312eca), ran one
+   cell at a time, as "Running the cells" below says. A cell's walk-forward finished with exit code 0, and that cell
+   had no selectable parameter set in any fold. Its doubled-cost run then refused ("every fold was flat, nothing to
+   re-run"), and the score needed a doubled-cost file for every cell, so the frozen tools could not score a run that
+   holds such a cell. The run stopped there: no other cell started, and no score was run, so no pooled, per-instrument
+   or criterion figure exists. Which cell it was, and its figures, are kept privately.
+2. **A gap against the text, not a stop of the test** (18:14 UTC). The text written before any result already says what
+   such a cell is: a fold with nothing selectable is flat, "zero trades and zero return over its 3 months, kept in the
+   stitched result" (section 4), "never skipped" (go/no-go section 3); in the doubled-cost re-run "a flat fold stays
+   flat" (go/no-go section 4); A8 fails an instrument with no OOS trade (above); and a criterion that cannot be computed
+   counts as not passing (go/no-go section 4). The walk-forward finished; the refusal came from a tool that did not yet
+   do what the text says. The go/no-go test met the same refusal on its all-flat walk-forwards
+   ([go/no-go results](../reports/2026-12-05-go-no-go-results.md), section 1). The coordinator ruled to make the tools
+   follow the text, then amend and freeze again, and not to end the test on it. The pass bar is unchanged: go/no-go
+   section 4 as changed above, A8 and section 8.
+3. **#598 (PR #602, merge b2c510e).** A complete walk-forward whose every fold is flat gets an all-flat doubled-cost
+   record, built from its own fold records, with no run and no trial; every other refusal of the doubled-cost command
+   stays. The score reads such a cell as zero trades and zero return in every week of its test windows. Every criterion
+   applies as written, and one that cannot be computed counts as not passing. No criterion or threshold was added or
+   changed. The fix encodes the pre-registered text and read no result: its tests use synthetic fixtures only.
+4. **#600 (PR #604, merge f3f20d6).** A cell with no test run named no dataset manifest, so its score record could not
+   pass the holdout gate's dataset check. Such a cell now names the manifest its own training trials recorded, and they
+   must all agree (`FLAT_MANIFEST_MISMATCH` or `FLAT_MANIFEST_MISSING` otherwise), so the gate's dataset check holds for
+   every cell. The gate is unchanged.
+5. **The replay** (18:14 and 18:56 UTC). The gate's trial-code check (`sameCodeAsHead`,
+   `src/backtest/futuresholdout.js`) refuses a trial recorded at an earlier commit whose repository differs from the
+   run commit's outside the paths it allows. PRs #602 and #604 changed code, so the finished cell's `-a2` trials would
+   be refused. That cell's walk-forward is therefore replayed at the new run commit with an `-a3` id: `fsd-<root>-<preset>-a3`, and
+   `fsd-<root>-<preset>-costs2x-a3` for its doubled-cost run. It is ruled a replay forced by a pre-freeze defect, not a
+   re-run. It is deterministic: the same config, the same dataset and the same walk-forward code (no file the
+   walk-forward command requires changed between 93c6cb6 and the new frozen commit; PRs #602 and #604 changed the
+   doubled-cost command, the score and their docs and tests). Its `-a2` folder and logs stay in the store, and its
+   `-a2` trial lines stay in the private ledger and count toward N as go/no-go B1 counts them. The other five cells
+   run as `-a2`, their first full attempt.
+6. **The re-run allowance is unchanged.** Each cell keeps one re-run, only for a cause outside the strategy and the
+   code: `-a3` for the five `-a2` cells, and `-a4` for the replayed cell. The replay does not use up that cell's
+   re-run. The score ids do not change (`fsd-score-a2`, re-run `fsd-score-a3`): no score was run.
+7. **The "no `fsd-` trial" condition** above bars a change to this document while an `fsd-` trial exists. The 18:14
+   ruling orders this amendment while the replayed cell's `-a2` trials exist, and so waives the condition for those
+   trials only, which are disclosed here. Nothing in this amendment was set from them (section 3, "Already seen").
+8. **A baselines step the criteria already required** (2026-12-10 02:35 UTC). The score reads each test run's
+   `baselines.json`, whose weekly random-entry series is B3's benchmark
+   ([eval-futures-score.md](../eval-futures-score.md), "What it needs"); without it B3 cannot be computed, which counts
+   as not passing. The written run procedure had no step that makes it. `npm run backtest:baselines -- <test run
+   folder>` now runs on every test run of every walk-forward, before the score ("Running the cells" below;
+   [futures-run.md](../futures-run.md), "Running the six configs"). The coordinator ruled it "a procedure step that the
+   pre-registered A7 and B3 already require, not a new criterion". An all-flat cell has no test run and gets none.
+9. **An end-to-end rehearsal on synthetic data** (ruled 18:56 UTC) ran at the candidate freeze commit f3f20d6 before
+   this amendment: six synthetic cells, one of them deliberately all-flat, through the walk-forwards, the doubled-cost
+   runs, the baselines, a passing score, the gate and a synthetic holdout read, with the store commits, backups, the
+   hash file, `--check`, `eval:futures-log --against` and the refusal paths. It used a synthetic approval id and
+   synthetic configs in a scratch checkout and store, never the real ones, and read no CME data. It passed; detail kept
+   privately. It found the missing baselines step (item 8) and no code defect.
+10. **The freeze again.** The third freeze re-issues the section-10 block with a new frozen commit that contains PRs
+    #594, #602 and #604 (27dafc5, b2c510e and f3f20d6), a new freeze date and the code-control lines of #602 and #604.
+    The approval id stays `t28-futures-sd-holdout-2026-12-08`: the store still holds no futures access log (its
+    published hash list names none), so no approved read was ever made. No `-a3` or `-a2` run starts before that PR has
+    merged: every run uses its merge commit (section 10).
+11. **The store's hashes.** The store's head moved past the hashes published in PR #596: it now holds the `-a2` run's
+    records. This amendment publishes the store as it now stands in `eval/futures-records.sha256` (salted digests and
+    the store head only), for the record.
+
+**Amendments before the freeze.** The amendment PRs (PR #587, the second amendment after the first run attempt, PR
+#596, and the third amendment after the `-a2` run's pipeline gap) made these changes, each from a ruling recorded in
+the Decision-Log on 2026-12-08, 2026-12-09 or 2026-12-10: a coordinator ruling
 (made under the owner's delegation of #418, ruling 269 where it says so) or the owner's own numbered ruling. The
 Decision-Log is private; every ruling below that carries a time, and ruling 297 (3), is quoted without data-derived
 values in the [ruling index on #418][ruling-index], with links to the rulings already posted on their issues:
@@ -373,6 +449,11 @@ values in the [ruling index on #418][ruling-index], with links to the rulings al
 | Second amendment: the first run attempt (frozen commit 9c75455) stopped on an engine error before any statistic; its failed trial is disclosed and counts toward N; what the operator saw | Section 6 | 2026-12-09 14:49 UTC, ruling 269 | #425, PR #591 |
 | Second amendment: every bar that belongs to no session is dropped and counted, the same for research and holdout | Sections 6, 10 | 2026-12-09 14:52 UTC, ruling 269 | #593, PR #594 |
 | Second amendment: `-a2` ids; `-a2` is every cell's first full attempt, one `-a3` re-run as written; the "no `fsd-` trial" condition waived for the one disclosed trial; the block re-issued with the same approval id | Sections 6, 10 | 2026-12-09 15:37 UTC, ruling 269, option (a) | #425 |
+| Third amendment: the `-a2` run stopped after one cell's walk-forward on a pipeline gap; an all-flat walk-forward gets an all-flat doubled-cost record and the score reads a zero-trade cell as the text says; an uncomputable criterion counts as not passing | Sections 3, 6 | 2026-12-09 18:14 UTC, ruling 269 | #598, PR #602 |
+| Third amendment: an all-flat cell names its dataset manifest from its own training trials; the gate unchanged | Section 6 | 2026-12-09 18:56 UTC, ruling 269 | #600, PR #604 |
+| Third amendment: the finished cell is replayed with an `-a3` id, a pre-freeze defect replay, not a re-run; its `-a2` trials count; its re-run would be `-a4`; the five other cells run as `-a2`; the "no `fsd-` trial" condition waived for its `-a2` trials | Sections 6, 10 | 2026-12-09 18:14 and 18:56 UTC, ruling 269 | #425 |
+| Third amendment: a synthetic end-to-end rehearsal at the candidate freeze commit before the third freeze | Section 6 | 2026-12-09 18:56 UTC; accepted 2026-12-10 02:35 UTC, ruling 269 | #425 |
+| Third amendment: `npm run backtest:baselines` on every test run before the score, a procedure step A7 and B3 already require, not a new criterion | Section 6 | 2026-12-10 02:35 UTC, ruling 269 | #425 |
 
 [ruling-index]: https://github.com/gitchrisqueen/trading-app/issues/418#issuecomment-7547649018
 
@@ -395,6 +476,8 @@ run commit:
 | The records store, its salted hashes and the store checks | #572, PR #576 |
 | The calendar overlay is checked against its salted digest before any bar is read | #571, PR #578 |
 | Every 1-minute bar that belongs to no session is dropped before the engine and counted, never given a trade date (second amendment) | #593, PR #594 |
+| An all-flat walk-forward gets an all-flat doubled-cost record; the score reads a zero-trade cell as zero trades and zero return (third amendment) | #598, PR #602 |
+| An all-flat cell names its dataset manifest from its own training trials, which must agree (third amendment) | #600, PR #604 |
 
 **Runs, ids and caps.** Families and writers `fsd-<root>-<preset>` (for example `fsd-es-daily`), run ids
 `fsd-<root>-<preset>-a2` and doubled-cost ids `fsd-<root>-<preset>-costs2x-a2` (the second amendment, item 7 above),
@@ -404,7 +487,9 @@ logs under `<records-dir>/fsd-logs/`; scoring `fsd-score-a2`; the holdout `fsd-h
 re-run. In futures-holdout.md the holdout command's score path `fsd-scores/fsd-score-a1/futures-score.json` is
 `fsd-scores/fsd-score-a2/futures-score.json` for this test, and "`fsd-score-a1` (or its `-a2` re-run)" reads
 "`fsd-score-a2` (or its `-a3` re-run)". The holdout attempt ids are not renamed: `fsd-holdout-a1`, and `fsd-holdout-a2`
-for its one re-run.
+for its one re-run. The one cell replayed under the third amendment (item 5 above) uses `-a3` in place of `-a2`
+(`fsd-<root>-<preset>-a3`, `fsd-<root>-<preset>-costs2x-a3`, log `<root>-<preset>-a3.log`), and `-a4` for its one
+re-run; the score passes its `-a3` folders. Which cell that is stays in the private records.
 Caps, under `timeout --signal=TERM`: 24 h for each walk-forward and for each doubled-cost re-run (coordinator ruling of
 2026-12-09 00:17 UTC); 4 h for the score, the holdout command and every other command. The holdout command keeps the 4 h
 cap, unchanged. The reason is a projection from synthetic data with relaxed thresholds, measured once on one shared
@@ -439,6 +524,13 @@ strategy and the code. The holdout read has its own re-run rule (section 7 item 
   a walk-forward's `--records-dir` names where its records go but does not reach the calendar overlay check (section
   2), which reads the variable. The walk-forward folders, logs and `fsd-` trial lines are written only in the store.
   The holdout command checks the overlay against the store before the read.
+- **The random-entry baselines** (third amendment, item 8; 2026-12-10 02:35 UTC). After a cell's walk-forward and its
+  doubled-cost run, and before the score, run `npm run backtest:baselines -- <test run folder>` on every test run of
+  that walk-forward (`<records-dir>/walkforward/<id>/runs/f<NN>-test-c<NN>`), one at a time, under the wrapper
+  with the 4 h cap, with `FUTURES_RECORDS_DIR` set and the log tee'd to `<records-dir>/fsd-logs/`. Read each exit
+  code, check that the run folder now holds `baselines.json`, and stop on any failure. Commit the store and back it up
+  after each cell's baselines. An all-flat walk-forward has no test run and gets none. This is a procedure step that
+  the pre-registered A7 and B3 already require, not a new criterion.
 - **After scoring**, a tarball of `walkforward/` and `fsd-logs/` and a sha256 list of every file in them go into the
   store, and a second copy of the tarball goes outside the run checkout into a folder of mode 0700 (never a git remote
   of the store). Their salted hashes are published with the others (section 7).
@@ -584,8 +676,9 @@ The freeze PR adds one block at the end of this section, between the two marker 
 - the merge commits of F1 to F8;
 - the merge commits of the code controls in section 6's table, one line each with its PR: #548 (the same-bar stop),
   #523 (the tick grid), #527 (the gate), #534 (the recompute), #538 (the Node pin), #540 (the re-run cause line),
-  #550 (the emission-begin line), #576 (the records store), #578 (the calendar overlay) and #594 (the no-session
-  drop, from the re-freeze on);
+  #550 (the emission-begin line), #576 (the records store), #578 (the calendar overlay), #594 (the no-session
+  drop, from the re-freeze on), and #602 (the all-flat doubled-cost record and score) and #604 (the all-flat cell's
+  dataset), from the third freeze on;
 - the sha256 of the dataset's top-level `manifest.json`, and its fetch window (2018-12-01 to 2026-12-07 00:00 UTC);
 - the sha256 of each config under `backtests/futures-sd/`;
 - the host (CPU model, vCPUs, memory, Node version).
@@ -603,6 +696,13 @@ the frozen commit (the master commit it branches from, which contains PR #594's 
 #594 code-control line. Every other line stays as it was: the approval id, the F1 to F8 and code-control commits, the
 dataset manifest sha256 and fetch window, and the six config sha256s, each checked again. The run commit is then the
 re-freeze PR's merge commit, and everything above about the two commits applies to it.
+
+**The third freeze** (third amendment, section 6). The second block named frozen commit b312eca; the `-a2` run at its
+run commit, 93c6cb6, stopped after one cell's walk-forward on the pipeline gap of section 6, before any score. The
+third-freeze PR replaces, in the one block, the frozen commit (the master commit it branches from, which contains the
+merges of PRs #594, #602 and #604) and the freeze date, and adds the #602 and #604 code-control lines. Every other
+line stays as it was, each checked again, as for the re-freeze above. The run commit is then the third-freeze PR's
+merge commit, and everything above about the two commits applies to it.
 
 <!-- futures-freeze:start -->
 - Futures-read approval id: `t28-futures-sd-holdout-2026-12-08`

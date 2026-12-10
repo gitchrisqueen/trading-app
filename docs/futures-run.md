@@ -316,6 +316,33 @@ timeout --signal=TERM 24h \
 The doubled-cost run of each cell (`npm run backtest:walkforward-costs2x -- <records-dir>/walkforward/<id> ...`)
 reads and writes in the store the same way.
 
+### The random-entry baselines of each test run
+
+Before the score, every test run of every walk-forward needs its `baselines.json`: the score reads its weekly
+random-entry series as B3's benchmark ([eval-futures-score.md](eval-futures-score.md), "What it needs"), and without it
+B3 cannot be computed, which counts as not passing. The pre-registration's third amendment (section 6) adds this step
+to the run procedure; it is a step the pre-registered A7 and B3 already require, not a new criterion. After a cell's
+walk-forward and its doubled-cost run, run it on each of that walk-forward's test runs, one at a time, under a 4 h
+`timeout` (the cap of every command other than a walk-forward and its doubled-cost run), and read each exit code:
+
+```bash
+set -o pipefail
+export FUTURES_RECORDS_DIR=<records-dir>
+ID=<walk-forward id>      # for example fsd-nq-hourly-a1
+for run in "$FUTURES_RECORDS_DIR/walkforward/$ID/runs"/f*-test-*; do
+  [ -d "$run" ] || continue   # an all-flat walk-forward has no test run: the pattern matches nothing
+  timeout --signal=TERM 4h npm run backtest:baselines -- "$run" 2>&1 \
+    | tee -a "$FUTURES_RECORDS_DIR/fsd-logs/$ID-baselines.log" || { echo "stopped at $run"; break; }
+  test -f "$run/baselines.json" || { echo "no baselines.json in $run"; break; }
+done
+```
+
+Stop on any failure and do not start the score. Commit the store after each cell's baselines and back it up with
+`--backup`. A walk-forward whose every fold was flat has no test run, so the loop does nothing for it. The baselines
+read the held contract's bars of the test window through the read guard, and write only into that run folder in the
+store (`baselines.json` and a section of its `report.md`; [backtest-baselines.md](backtest-baselines.md), "A CME
+futures run"). The T28 run uses its `-a2` (or `-a3`) ids here, as the pre-registration's section 6 says.
+
 ### If a cell stops partway
 
 - The stopped cell is abandoned, never resumed (there is no resume). Its `<records-dir>/walkforward/<id>/progress.json` says `failed`
