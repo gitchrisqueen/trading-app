@@ -25,8 +25,9 @@ and it did not. The approval id `t28-futures-sd-holdout-2026-12-08` was never us
 (`fsd-holdout-a1`) was started, and the records store holds no futures access log and no holdout record (its published
 hash list below names neither `eval/futures-access.jsonl` nor `eval/futures-holdout/`). The holdout window stays unread.
 
-The store holds no holdout sets file either. None was made for this run: the holdout is read only if the pooled
-out-of-sample result passes (section 7 item 1), and it did not, so no read needed one. "Too few
+The published hash list names no holdout sets file either, and the store holds none. Section 7 item 1 lists one among
+the files the store is committed with, ahead of any holdout read. None was made for this run, because the holdout is
+read only if the pooled out-of-sample result passes (section 7 item 1), and it did not, so no read needed one. "Too few
 out-of-sample trades" is a statement about the pre-registered trade-count floor and nothing more: section 9 ("What the
 result will and will not mean") says what a failed result does and does not show.
 
@@ -55,9 +56,10 @@ entry is one digest over every file under it):
 | `results/walkforward-fsdlogs.tar.gz`, `results/walkforward-fsdlogs.tar.gz.sha256`, `results/walkforward-fsdlogs.sha256` | a tarball of `walkforward/` and `fsd-logs/`, its sha256 and its per-file sha256 list |
 | `walkforward/` | the walk-forwards and their doubled-cost runs |
 
-The operator of the host holds the private store and its salt (lane B, for this run). The store's final head, the one
-named in `eval/futures-records.sha256`, is backed up to a private folder under ruling 297 (3). Neither the folder nor
-the salt is published.
+The operator of the host that ran the test holds the private store and its salt. The store's final head, the one named
+in `eval/futures-records.sha256`, is backed up to a private folder under ruling 297 (3). Neither the folder nor the salt
+is published. How the backup is made, checked and restored is in [futures-holdout.md](../futures-holdout.md), "Where the
+T28 records live", and the rule is in the pre-registration, section 6 ("The backup", ruling 297 (3)).
 
 The store check (`npm run eval:futures-records -- --records-dir <records-dir> --check`) passes against this file at
 that head, with a clean store.
