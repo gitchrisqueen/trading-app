@@ -362,7 +362,7 @@ exists:
    had no selectable parameter set in any fold. Its doubled-cost run then refused ("every fold was flat, nothing to
    re-run"), and the score needed a doubled-cost file for every cell, so the frozen tools could not score a run that
    holds such a cell. The run stopped there: no other cell started, and no score was run, so no pooled, per-instrument
-   or criterion figure exists. Which cell it was, and its figures, are kept privately.
+   or criterion figure exists. This text does not name the cell; its figures are kept privately.
 2. **A gap against the text, not a stop of the test** (18:14 UTC). The text written before any result already says what
    such a cell is: a fold with nothing selectable is flat, "zero trades and zero return over its 3 months, kept in the
    stitched result" (section 4), "never skipped" (go/no-go section 3); in the doubled-cost re-run "a flat fold stays
@@ -489,7 +489,7 @@ re-run. In futures-holdout.md the holdout command's score path `fsd-scores/fsd-s
 "`fsd-score-a2` (or its `-a3` re-run)". The holdout attempt ids are not renamed: `fsd-holdout-a1`, and `fsd-holdout-a2`
 for its one re-run. The one cell replayed under the third amendment (item 5 above) uses `-a3` in place of `-a2`
 (`fsd-<root>-<preset>-a3`, `fsd-<root>-<preset>-costs2x-a3`, log `<root>-<preset>-a3.log`), and `-a4` for its one
-re-run; the score passes its `-a3` folders. Which cell that is stays in the private records.
+re-run; the score passes its `-a3` folders. This document does not name that cell.
 Caps, under `timeout --signal=TERM`: 24 h for each walk-forward and for each doubled-cost re-run (coordinator ruling of
 2026-12-09 00:17 UTC); 4 h for the score, the holdout command and every other command. The holdout command keeps the 4 h
 cap, unchanged. The reason is a projection from synthetic data with relaxed thresholds, measured once on one shared
