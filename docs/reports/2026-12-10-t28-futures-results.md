@@ -57,11 +57,11 @@ entry is one digest over every file under it):
 | `results/walkforward-fsdlogs.tar.gz`, `results/walkforward-fsdlogs.tar.gz.sha256`, `results/walkforward-fsdlogs.sha256` | a tarball of `walkforward/` and `fsd-logs/`, its sha256 and its per-file sha256 list |
 | `walkforward/` | the walk-forwards and their doubled-cost runs |
 
-The host operator, the operator of the host that ran the test, holds the private store and its salt, and the private
-Decision-Log records that. This is the host operator that [futures-holdout.md](../futures-holdout.md) treats as trusted.
-The repository owner is the custodian of the backup folder: the owner chose it and removes old bundles from it (same
-file). A restore needs only that folder and the commands in the paragraph named below, so whoever can open the folder
-can restore (the folder is mode 0700, as the same file requires). The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a
+The private records store and its salt are held on a server that the repository owner controls, in the account that
+the test's operator runs under. The operator is an agent working for the owner, not the owner himself; it is the host
+operator that [futures-holdout.md](../futures-holdout.md) treats as trusted. The owner chose the private backup folder
+(ruling 297 (3)) and holds the backups. Restoring a backup is for the owner, or for the operator acting for him, by the
+procedure in the same file (the folder is mode 0700, as that file requires). The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a
 private folder under ruling 297 (3). Neither the folder nor the salt is published. The host operator reports that the
 backup is the full bundle (not the reduced one) and that its sha256 check and `git bundle verify` passed when re-run on
 2026-12-10; those facts rest on the private records and no public file shows them. How a backup is made, checked and restored is in
