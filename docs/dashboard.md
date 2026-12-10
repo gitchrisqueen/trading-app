@@ -50,8 +50,18 @@ node scripts/dashboard/export.js \
   label (a new step, or one whose lead was edited) shows as `New step (label pending)`, so a result, figure or issue
   number typed into the issue never reaches the
   page, and the exporter logs one line with the count (`<N> of the #418 steps have no label`). The test uses licensed
-  market data, so its numbers stay private: the page says so, reads no T28 result, and `results_published` is always
-  false. When it ends, the page shows only the verdict word.
+  market data, so its numbers stay private: the page says so and reads no T28 result.
+- **The T28 verdict.** `futures_t28.verdict` is `null`, `"passed"` or `"failed"`, and nothing else. Its one source is
+  the reviewed constant in `src/dashboard/t28verdict.js` (`{word: null}` until the results are published; then
+  `{word: 'passed'}` or `{word: 'failed'}`, with `results_pr` naming the results pull request, which is not exported).
+  The exporter never reads it from the private records store or any report. A word other than these refuses the
+  export (exit 1, nothing written). `results_published` is `verdict !== null`. With a verdict set, the T28 card is
+  `ended`, its note is `The test has ended. Verdict: <word>.` and it has no next event; the section's `note` is the
+  one fixed line `This test uses licensed market data, so its numbers stay private.`, and a step not ticked in #418
+  shows as `Not run: the test ended` instead of its label. The site then shows the Ended pill, the word, that line,
+  and the steps behind a collapsed `Show the test's steps` toggle; no count, bar or number. With the verdict unset,
+  the card and the page are as before. `verdict` is optional in the schema check: a file written before the field
+  existed reads as unset.
 
   When the owner adds or edits a step, check the live issue against the labels (read-only):
 
