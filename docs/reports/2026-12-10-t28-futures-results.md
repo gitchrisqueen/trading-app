@@ -59,11 +59,11 @@ entry is one digest over every file under it):
 
 The host operator, the operator of the host that ran the test, holds the private store and its salt, and the private
 Decision-Log records that. This is the host operator that [futures-holdout.md](../futures-holdout.md) treats as trusted.
-The repository owner chose the backup folder (same file). This report does not say whether the host operator and the
-owner are one person, and no public file does. A restore needs the private backup folder, which only a reader of that
-folder can open. The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a private
-folder under ruling 297 (3). Neither the folder nor the salt is published. The host operator reports that the backup is
-the full bundle (not the reduced one) and that its sha256 check and `git bundle verify` passed when re-run on
+The repository owner is the custodian of the backup folder: the owner chose it and removes old bundles from it (same
+file). A restore needs only that folder and the commands in the paragraph named below, so whoever can open the folder
+can restore (the folder is mode 0700, as the same file requires). The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a
+private folder under ruling 297 (3). Neither the folder nor the salt is published. The host operator reports that the
+backup is the full bundle (not the reduced one) and that its sha256 check and `git bundle verify` passed when re-run on
 2026-12-10; those facts rest on the private records and no public file shows them. How a backup is made, checked and restored is in
 [futures-holdout.md](../futures-holdout.md), "Where the T28 records live" (the paragraph "Check a backup, and restore
 from it"). The rule is in [the pre-registration](../go-no-go/preregistration-futures.md), section 6 ("The backup",
