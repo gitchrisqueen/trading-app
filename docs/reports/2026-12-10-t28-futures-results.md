@@ -57,12 +57,13 @@ entry is one digest over every file under it):
 | `results/walkforward-fsdlogs.tar.gz`, `results/walkforward-fsdlogs.tar.gz.sha256`, `results/walkforward-fsdlogs.sha256` | a tarball of `walkforward/` and `fsd-logs/`, its sha256 and its per-file sha256 list |
 | `walkforward/` | the walk-forwards and their doubled-cost runs |
 
-The operator of the host that ran the test holds the private store and its salt. The store's final head, the one named
-in `eval/futures-records.sha256`, is backed up to a private folder under ruling 297 (3). Neither the folder nor the salt
-is published. The bundle kind and the result of its read-back check are kept privately. How a backup is made, checked
-and restored is in [futures-holdout.md](../futures-holdout.md), "Where the T28 records live" (the paragraph "Check a
-backup, and restore from it"). The rule is in [the pre-registration](../go-no-go/preregistration-futures.md), section 6
-("The backup", ruling 297 (3)) and section 7 ("Where the records live").
+The operator of the host that ran the test holds the private store and its salt, and the private Decision-Log records
+that. The store's final head, the one named in `eval/futures-records.sha256`, is backed up to a private folder under
+ruling 297 (3). Neither the folder nor the salt is published. The backup is the full bundle (not the reduced one); its
+sha256 check and `git bundle verify` passed when re-run on 2026-12-10. How a backup is made, checked and restored is in
+[futures-holdout.md](../futures-holdout.md), "Where the T28 records live" (the paragraph "Check a backup, and restore
+from it"). The rule is in [the pre-registration](../go-no-go/preregistration-futures.md), section 6 ("The backup",
+ruling 297 (3)) and section 7 ("Where the records live").
 
 The store check (`npm run eval:futures-records -- --records-dir <records-dir> --check`) passes against this file at
 that head, with a clean store.
