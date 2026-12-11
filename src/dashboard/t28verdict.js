@@ -17,7 +17,9 @@
 
 const VERDICT_WORDS = Object.freeze(['passed', 'failed']);
 
-const T28_VERDICT = Object.freeze({word: null});
+// Set after the results were published: results PR #608 (merged 014ec017d2b3), report
+// docs/reports/2026-12-10-t28-futures-results.md.
+const T28_VERDICT = Object.freeze({word: 'failed', results_pr: 608});
 
 /**
  * @param {Object} verdict a verdict constant, `{word, results_pr?}`

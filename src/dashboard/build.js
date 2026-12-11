@@ -47,6 +47,10 @@ const ORDER_STATES = {fill: 'filled', order_refused: 'refused', cancel: 'cancell
 const MAX_ORDERS = 50;
 const REPO = 'https://github.com/gitchrisqueen/trading-app';
 const PAST_RESULTS = Object.freeze([
+    {title: 'Futures supply-and-demand test (T28): failed',
+        summary: 'The last supply/demand test, on futures, failed; supply/demand work has stopped. Numbers stay ' +
+            'private under the data licence.',
+        link: `${REPO}/blob/master/docs/reports/2026-12-10-t28-futures-results.md`},
     {title: 'Go/no-go verdict (backtest, 2026-12-05)',
         summary: 'The documented supply-and-demand strategy was not shown to be profitable: it made no trades out of ' +
             'sample. The funding-carry benchmark passed out of sample and on the holdout year, which is a reason to ' +
