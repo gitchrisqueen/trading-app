@@ -23,7 +23,8 @@
  * in this repository. Backtest records only: nothing places an order or talks to an exchange.
  *
  * Retention (issue #611): once the new backup is written and verified, only the newest `keep` store heads' backups
- * (default 3, KEEP_DEFAULT) stay in the folder, each with its `.sha256` and its `.reduced` form if there is one. Newest
+ * (default 3, KEEP_DEFAULT) stay in the folder, each with its `.sha256` and its `.reduced` form if there is one, plus
+ * the newest full set (a reduced bundle has no history and no run outputs). Newest
  * is by the store's own commit order. Every older set is moved to the trash with the `trash` command, one set at a
  * time, never removed: a missing `trash` command refuses (BACKUP_TRASH_MISSING) and moves nothing. A failed or
  * unverified backup throws before this step, so it moves nothing. A file that is not a backup name, a link, and a head
@@ -198,15 +199,17 @@ function trashFiles(command, files) {
             fail('BACKUP_TRASH_MISSING', 'The trash command is not installed (trash-cli): the new backup is kept and ' +
                 `no older backup was moved; install trash-cli and run the backup again (${DOCS})`);
         }
-        fail('BACKUP_TRASH_FAILED', 'The trash command failed: the new backup is kept; older backups may remain ' +
-            `in <backup-dir>; check them and run the backup again (${DOCS})`);
+        fail('BACKUP_TRASH_FAILED', 'The trash command failed (its own message is withheld: it can name folders): ' +
+            'the new backup is kept; older backups may remain in <backup-dir>; run `trash -- <file>` by hand on one ' +
+            `old bundle to see why, then run the backup again (${DOCS})`);
     }
 }
 
 /**
- * Keep the backups of the newest `keep` store heads in `root`; move every older set (bundle and `.sha256`, full and
- * reduced) to the trash. Newest is by the store's commit order, and `head` (the backup just made) always stays. A file
- * that is not a backup name, one that is not a plain file, and a head the store does not know are left alone.
+ * Keep the backups of the newest `keep` store heads in `root`, plus the newest full (not reduced) set wherever it is;
+ * move every other older set (bundle and `.sha256`, full and reduced) to the trash. Newest is by the store's
+ * commit order, and `head` (the backup just made) always stays. A file that is not a backup name, one that is not a
+ * plain file, and a head the store does not know are left alone.
  * @returns {string[]} the names moved to the trash
  */
 function pruneBackups(store, root, head, {keep, trashCommand}) {
@@ -219,8 +222,12 @@ function pruneBackups(store, root, head, {keep, trashCommand}) {
         sets.set(match[1], (sets.get(match[1]) || []).concat(name));
     }
     const newestFirst = [...sets.keys()].sort((a, b) => order.get(a) - order.get(b));
+    // A reduced backup has no history and no run outputs, so the newest FULL set (a bundle and its .sha256) always
+    // stays, even when it is older than the newest `keep` heads: it may be the only copy of the run outputs.
+    const hasFull = (h) => sets.get(h).includes(`${h}.bundle`) && sets.get(h).includes(`${h}.bundle.sha256`);
+    const lastFull = newestFirst.find(hasFull);
     const trashed = [];
-    for (const old of newestFirst.slice(keep)) {
+    for (const old of newestFirst.slice(keep).filter((h) => h !== lastFull)) {
         const names = sets.get(old).sort();
         trashFiles(trashCommand, names.map((n) => path.join(root, n)));
         trashed.push(...names);

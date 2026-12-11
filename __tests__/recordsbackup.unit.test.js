@@ -506,7 +506,7 @@ describe('keeping only the newest backups', () => {
         expect(fs.readdirSync(dest).sort()).toEqual(names(last).sort());
     });
 
-    test('a reduced set is kept or trashed with its head, together with a full one of the same head', () => {
+    test('the newest full set always stays; a reduced set goes with its head, with a full one of the same head', () => {
         const {store} = makeFilledStore();
         const pub = keep(makePublicRepo());
         const dest = makeBackupDir();
@@ -519,8 +519,15 @@ describe('keeping only the newest backups', () => {
         expect(fs.readdirSync(dest).sort()).toEqual(firstFiles);
         const later = backUpMany(store, pub, dest, 3, {maxBytes: 1, trashCommand: stub.script});
         const reducedNames = (h) => [`${h}.reduced.bundle`, `${h}.reduced.bundle.sha256`];
-        expect(fs.readdirSync(dest).sort()).toEqual(later.flatMap(reducedNames).sort());
-        expect(fs.readdirSync(stub.trashDir).sort()).toEqual(firstFiles);
+        // The newest full set stays although it is older than the 3 reduced ones: they hold no run outputs
+        expect(fs.readdirSync(dest).sort()).toEqual([...firstFiles, ...later.flatMap(reducedNames)].sort());
+        expect(fs.readdirSync(stub.trashDir)).toEqual([]);
+        // A newer full backup releases it: the old full and the oldest reduced set go to the trash
+        const fullHead = commitNew(store, 'full');
+        backup.backupStore(store, dest, {repoRoot: pub, trashCommand: stub.script});
+        expect(fs.readdirSync(dest).sort()).toEqual([...names(fullHead), ...later.slice(1).flatMap(reducedNames)]
+            .sort());
+        expect(fs.readdirSync(stub.trashDir).sort()).toEqual([...firstFiles, ...reducedNames(later[0])].sort());
     });
 
     test('newest is by the store commit order, not by file time', () => {

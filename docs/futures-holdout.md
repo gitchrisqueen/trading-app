@@ -105,9 +105,11 @@ before any records command, which refuses a store with a remote (`RECORDS_HAS_RE
 Before the first backup run `git --version`: the backup was written and tested with git 2.43.0 (`git bundle verify`
 and `git bundle list-heads` are what it needs). Use that version or newer; on an older git a good bundle can fail as
 `BACKUP_VERIFY_FAILED`, because the message withholds git's text. Run `umask 077` before the `git clone` above, so the
-new store is never readable by others.
+new store is never readable by others. The retention step below also needs the `trash` command of trash-cli on `PATH`
+(check with `command -v trash`; it must accept `trash -- <file>`).
 
-**When the backup refuses.** A refusal keeps no new bundle, except `BACKUP_MISMATCH` (below), and a `.partial` file
+**When the backup refuses.** A refusal keeps no new bundle, except `BACKUP_MISMATCH` and the two `BACKUP_TRASH_*`
+codes (the retention step, below: the new backup is complete and kept), and a `.partial` file
 left by a kill is harmless: the next run replaces it. Only the files named stay on disk.
 - `BACKUP_BUNDLE_FAILED`, `BACKUP_VERIFY_FAILED`: nothing is left in `<backup-dir>`. Check the free space of
   `<backup-dir>` (and of the temporary folder for the reduced bundle) and run `git -C <records-dir> fsck`; then run the
@@ -122,7 +124,8 @@ left by a kill is harmless: the next run replaces it. Only the files named stay 
 
 Retention (issue #611): the backup keeps the backups of the newest 3 store heads and moves every older one to the
 trash. Each store head adds one bundle, up to about 200 MB, and the latest full bundle already holds the whole history,
-so older ones add nothing. The step runs only after the new backup is written and verified (sha256 read back,
+so older full ones add nothing. A reduced bundle holds no history and no run outputs, so **the newest full set always
+stays**, even when it is older than the newest 3 heads (up to one more set is then kept). The step runs only after the new backup is written and verified (sha256 read back,
 `git bundle verify`): a refused or failed backup moves nothing, and the backup just made is never moved. "Newest" is the
 store's commit order, not the file time. A head's backup is one set: `<head>.bundle` and `<head>.bundle.sha256`, plus
 `<head>.reduced.bundle` and its `.sha256` when there is one; a set is moved whole. Files are moved with the `trash`
@@ -136,9 +139,12 @@ npm run eval:futures-records -- --records-dir <records-dir> --backup <backup-dir
 Files that are not backup names, links, and sets of a head the store does not know are never touched. The command's
 output names the files it moved. Two more refusals come after the new backup is kept: `BACKUP_TRASH_MISSING` (the
 `trash` command is not installed: nothing was moved; install trash-cli and run again) and `BACKUP_TRASH_FAILED` (`trash`
-failed: some older sets may remain; check `<backup-dir>` and run again). `BACKUP_KEEP_INVALID` is the refusal for a bad
-`--keep` through the module, before anything is written. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill leaves it, and
-the owner clears it with `trash` on the `records-backup-*` folders in the temporary folder.
+failed: its own message is withheld; some older sets may remain; run `trash -- <file>` by hand on one old bundle to see
+why, then run again). `BACKUP_KEEP_INVALID` is the refusal for a bad `--keep` through the module, before anything is
+written. A trashed bundle still uses disk, and is readable by its owner, until the trash is emptied (the trash folder is
+owner-only by default, which the 0700 check on `<backup-dir>` does not cover): the owner empties it, and `trash-restore`
+brings a set back. The reduced bundle is built in a temporary folder (mode 0700) that is removed afterwards; a kill
+leaves it, and the owner clears it with `trash` on the `records-backup-*` folders in the temporary folder.
 
 **The checks.** Before anything is read or written, every command checks the store's shape and refuses with its own
 code: `RECORDS_DIR_MISSING` (not named, or no such folder), `RECORDS_DIR_MODE` (not 0700), `RECORDS_DIR_INSIDE_REPO`
