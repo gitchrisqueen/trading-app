@@ -40,8 +40,8 @@ const card = (doc) => doc.tests.find((t) => t.id === 'futures-t28');
 const text = (html) => html.replace(/<[^>]*>/g, ' ');
 
 describe('the committed verdict constant', () => {
-    test('is null on this change: the verdict is set only by its own reviewed pull request', () => {
-        expect(T28_VERDICT).toEqual({word: null});
+    test('is failed, set by its own reviewed pull request after results PR #608 merged', () => {
+        expect(T28_VERDICT).toEqual({word: 'failed', results_pr: 608});
         expect(Object.isFrozen(T28_VERDICT)).toBe(true);
         expect(VERDICT_WORDS).toEqual(['passed', 'failed']);
     });

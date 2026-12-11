@@ -62,8 +62,8 @@ node scripts/dashboard/export.js \
   Add a label for each line by pull request (reword a lead in the issue if two lines share one), and
   refresh the snapshot `__tests__/fixtures/dashboard/issue418-checklist.json` in the same pull request.
 - **The T28 verdict.** `futures_t28.verdict` is `null`, `"passed"` or `"failed"`, and nothing else. Its one source is
-  the reviewed constant in `src/dashboard/t28verdict.js` (`{word: null}` until the results are published; then
-  `{word: 'passed'}` or `{word: 'failed'}`, with `results_pr` naming the results pull request, which is not exported).
+  the reviewed constant in `src/dashboard/t28verdict.js`. It was `{word: null}` until the results were published, and
+  is `{word: 'failed', results_pr: 608}` since results PR #608 (`results_pr` is for the record and is not exported).
   The exporter never reads it from the private records store or any report. A word other than these refuses the
   export (exit 1, nothing written). `results_published` is `verdict !== null`. With a verdict set, the T28 card is
   `ended`, its note is `The test has ended. Verdict: <word>.` and it has no next event; the section's `note` is the
@@ -73,12 +73,13 @@ node scripts/dashboard/export.js \
   the card and the page are as before. `verdict` is optional in the schema check: a file written before the field
   existed reads as unset.
 
-  To set the word, after the results pull request has merged, change two lines in one pull request: the constant in
-  `src/dashboard/t28verdict.js` (`const T28_VERDICT = Object.freeze({word: 'failed', results_pr: <N>});`, or
-  `'passed'`), and the pin in `__tests__/dashboard.t28verdict.unit.test.js`, test "is null on this change", whose
-  `expect(T28_VERDICT).toEqual({word: null})` becomes the same object. Leave `site/data/dashboard.sample.json` at
-  `"verdict": null`: it is made-up data. The page changes at the next export from a checkout that holds the merged
-  change; check the exported file with
+  How the word was set (one pull request after the results pull request merged): the constant in
+  `src/dashboard/t28verdict.js`, and the pin in `__tests__/dashboard.t28verdict.unit.test.js` (the first test of
+  "the committed verdict constant") set to the same object. The Past results entry for the test is a separate edit
+  to `PAST_RESULTS` in `src/dashboard/build.js`; it is not tied to the constant, so undo both by reverting that pull
+  request, never by editing one of them. `site/data/dashboard.sample.json` stays at `"verdict": null`: it is made-up
+  data. The page changes at the next export from a checkout that holds the change (the publisher runs at 08:35 and
+  20:35 UTC; `site/README.md`, Operate, gives the manual run); check the exported file with
   `node -e 'console.log(require(process.argv[1]).futures_t28.verdict)' <absolute path to dashboard.json>`.
 - **Missing or unreadable input.** The card says so in one sentence (`does not exist yet`, or `could not be read
   (<code>)`), and the file is still written.
