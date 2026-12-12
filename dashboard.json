@@ -1,0 +1,339 @@
+{
+  "schema": "trading-app-dashboard/1",
+  "generated_at": "2026-12-12T08:35:11Z",
+  "next_update": "2026-12-12T20:35:00Z",
+  "tests": [
+    {
+      "id": "carry-paper",
+      "title": "Carry paper test",
+      "judged": true,
+      "status": "running",
+      "status_note": "Running; one decision a day at 08:00 UTC, judged only at the end.",
+      "last_update": "2026-12-12T08:00:08Z",
+      "next_event": {
+        "at": "2026-12-13T08:00:00Z",
+        "what": "next daily decision"
+      }
+    },
+    {
+      "id": "carry-testnet",
+      "title": "Carry testnet account",
+      "judged": false,
+      "status": "running",
+      "status_note": "Last daily outcome: hold. Unjudged: it tests the order path.",
+      "last_update": "2026-12-12T08:00:09Z",
+      "next_event": {
+        "at": "2026-12-13T08:00:00Z",
+        "what": "next daily decision"
+      }
+    },
+    {
+      "id": "futures-t28",
+      "title": "Futures supply-and-demand test (T28)",
+      "judged": true,
+      "status": "ended",
+      "status_note": "The test has ended. Verdict: failed.",
+      "last_update": null,
+      "next_event": null
+    }
+  ],
+  "carry_paper": {
+    "point0": "2026-12-09T08:00:00Z",
+    "min_days": 56,
+    "earliest_end": "2027-02-03",
+    "cap": "2027-06-09",
+    "days_run": 3,
+    "days_decided": 4,
+    "days_missed": 0,
+    "signal": {
+      "annualised": -0.17990945989540627,
+      "entry_threshold": 0.05,
+      "exit_threshold": 0,
+      "coverage": 1,
+      "at": "2026-12-12T08:00:00Z"
+    },
+    "position": {
+      "state": "flat",
+      "usd": 0
+    },
+    "equity": [
+      {
+        "t": "2026-12-09T08:00:00Z",
+        "btc": 1,
+        "usd": 48234
+      },
+      {
+        "t": "2026-12-10T05:02:50Z",
+        "btc": 1,
+        "usd": 48734.5
+      },
+      {
+        "t": "2026-12-10T08:00:00Z",
+        "btc": 1,
+        "usd": 48429.5
+      },
+      {
+        "t": "2026-12-11T08:00:00Z",
+        "btc": 1,
+        "usd": 46215
+      },
+      {
+        "t": "2026-12-11T10:17:41Z",
+        "btc": 1,
+        "usd": 46840
+      },
+      {
+        "t": "2026-12-12T08:00:00Z",
+        "btc": 1,
+        "usd": 47452
+      }
+    ],
+    "totals": {
+      "fills": 0,
+      "funding_btc": 0,
+      "fees_btc": 0
+    },
+    "watcher": {
+      "unit_active": true,
+      "inactive_reason": null,
+      "last_heartbeat": "2026-12-12T08:00:08Z",
+      "stopped": null,
+      "checked_at": "2026-12-12T08:15:10Z",
+      "failing_checks": []
+    },
+    "ledger_check": "agrees",
+    "note": "Judged once at the end; no early stop for success."
+  },
+  "carry_testnet": {
+    "unjudged": true,
+    "note": "Tests the order path, not the strategy.",
+    "last_status": {
+      "at": "2026-12-12T08:00:09Z",
+      "point": "2026-12-12T08:00:00Z",
+      "mode": "orders",
+      "outcome": "hold",
+      "position_usd": 0,
+      "target_usd": 0,
+      "equity_btc": 4
+    },
+    "orders": [],
+    "alerts_24h": 0
+  },
+  "futures_t28": {
+    "issue": 418,
+    "checklist": [
+      {
+        "item": "Write down the strategy rules",
+        "done": true
+      },
+      {
+        "item": "Write the test plan before reading new data",
+        "done": true
+      },
+      {
+        "item": "Score each setup with the odds enhancers",
+        "done": true
+      },
+      {
+        "item": "Add the confirmation entry and stacked zones",
+        "done": true
+      },
+      {
+        "item": "Fetch and convert the futures data, with a read guard",
+        "done": true
+      },
+      {
+        "item": "Model the futures trading day, opening gaps and rolls",
+        "done": true
+      },
+      {
+        "item": "Guard every path that reads the futures data",
+        "done": true
+      },
+      {
+        "item": "Log every read of the futures data",
+        "done": true
+      },
+      {
+        "item": "Make the data download resumable, with a spending cap",
+        "done": true
+      },
+      {
+        "item": "Finish the strategy follow-ups and carry its settings",
+        "done": true
+      },
+      {
+        "item": "Run backtests on continuous futures series",
+        "done": true
+      },
+      {
+        "item": "Find setups with a checked trading calendar",
+        "done": true
+      },
+      {
+        "item": "Settle the late-open and strong-trend rules",
+        "done": true
+      },
+      {
+        "item": "Mark each day by its trade date",
+        "done": true
+      },
+      {
+        "item": "Add random-entry comparisons for futures",
+        "done": true
+      },
+      {
+        "item": "Give every test cell the same starting money",
+        "done": true
+      },
+      {
+        "item": "Rerun the test with doubled trading costs",
+        "done": true
+      },
+      {
+        "item": "Check the random-entry comparison and whole-contract sizing",
+        "done": true
+      },
+      {
+        "item": "Handle trades that cross a contract roll",
+        "done": true
+      },
+      {
+        "item": "Fix data conversion issues found on real data",
+        "done": true
+      },
+      {
+        "item": "Round every order price to the exchange's price step",
+        "done": true
+      },
+      {
+        "item": "Speed up the replay",
+        "done": true
+      },
+      {
+        "item": "Time the full test run",
+        "done": true
+      },
+      {
+        "item": "Set how much missing data each market may have",
+        "done": true
+      },
+      {
+        "item": "Tie any rerun to the first attempt's record",
+        "done": true
+      },
+      {
+        "item": "Seal the start of each record so it cannot be edited unseen",
+        "done": true
+      },
+      {
+        "item": "Record the software version and refuse any other",
+        "done": true
+      },
+      {
+        "item": "Fix a stop that booked a price gap wrongly",
+        "done": true
+      },
+      {
+        "item": "Confirm a rare stop case cannot happen",
+        "done": true
+      },
+      {
+        "item": "Check the price gaps at contract rolls",
+        "done": true
+      },
+      {
+        "item": "Compare roll gaps with official settlement prices",
+        "done": true
+      },
+      {
+        "item": "Use official settlement prices at rolls",
+        "done": true
+      },
+      {
+        "item": "Remove licensed-data values from public files",
+        "done": true
+      },
+      {
+        "item": "Score each market and all markets together",
+        "done": true
+      },
+      {
+        "item": "Check the data-read log against the code",
+        "done": true
+      },
+      {
+        "item": "Build the one-time read of the unseen data",
+        "done": true
+      },
+      {
+        "item": "Download the final futures data",
+        "done": true
+      },
+      {
+        "item": "Pick the right gold contract at the start",
+        "done": true
+      },
+      {
+        "item": "Keep data-based records private, with public fingerprints",
+        "done": true
+      },
+      {
+        "item": "Time the scoring on made-up data that trades",
+        "done": true
+      },
+      {
+        "item": "Source every market closing time",
+        "done": true
+      },
+      {
+        "item": "Back up the private records after every change",
+        "done": true
+      },
+      {
+        "item": "Write every rule change into the test plan",
+        "done": true
+      },
+      {
+        "item": "Keep the guard tests independent of the freeze",
+        "done": true
+      },
+      {
+        "item": "Lock the test plan",
+        "done": true
+      },
+      {
+        "item": "Make the final check recompute the scores",
+        "done": true
+      },
+      {
+        "item": "Fix the engine error that stopped the run",
+        "done": true
+      },
+      {
+        "item": "Run the test and report",
+        "done": true
+      }
+    ],
+    "verdict": "failed",
+    "results_published": true,
+    "note": "This test uses licensed market data, so its numbers stay private."
+  },
+  "past_results": [
+    {
+      "title": "Futures supply-and-demand test (T28): failed",
+      "summary": "The last supply/demand test, on futures, failed; supply/demand work has stopped. Numbers stay private under the data licence.",
+      "link": "https://github.com/gitchrisqueen/trading-app/blob/master/docs/reports/2026-12-10-t28-futures-results.md"
+    },
+    {
+      "title": "Go/no-go verdict (backtest, 2026-12-05)",
+      "summary": "The documented supply-and-demand strategy was not shown to be profitable: it made no trades out of sample. The funding-carry benchmark passed out of sample and on the holdout year, which is a reason to run the forward test, not to trade real money.",
+      "link": "https://github.com/gitchrisqueen/trading-app/blob/master/docs/reports/2026-12-05-go-no-go-verdict.md"
+    },
+    {
+      "title": "Carry forward test pre-registration",
+      "summary": "The rules, length, stop limits and pass bar of the carry paper test, fixed before it started.",
+      "link": "https://github.com/gitchrisqueen/trading-app/blob/master/docs/go-no-go/forward-test-carry-testnet.md"
+    }
+  ]
+}
